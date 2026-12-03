@@ -43,6 +43,24 @@ Raw findings and clarifications collected during the sprint, to be shaped into t
 * `/etc/nginx/secrets/ssl_keypair_transit_transit-tls.pem` (certificate + key, one file) is 0600 `nginx:nginx` (uid 101, the same user as the controller and workers); `basic_auth_transit_dispatch-users` is **0644**. The PEM is on the node's disk under `/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/<n>/fs/etc/nginx/secrets/`. With `readOnlyRootFilesystem: true` the chart mounts emptyDirs (disk, no `medium: Memory`).
 * Production notes are in Day 2 concept 1.5 (KMS encryption at rest, RBAC, issuance without humans, encrypted nodes). They connect to Sprint 3's A.5 findings and come back in Sprints 11 and 14.
 
+### Day 2 run (user's cluster, read-only checks)
+* **Keepalive recheck on the VirtualServer path:** `vs_transit_transit.conf` sends `proxy_set_header Connection $vs_connection_header`, and `nginx.conf` maps that to `$default_connection_header`, whose only value is `""`. No upstream has `keepalive`, and no `Connection: close` is written anywhere. So with this lab's default controller settings, **VirtualServers behave like Ingresses**: no `Connection` header is sent, and nginx 1.31's default upstream keepalive is on. The build-time statement that "the controller sets `Connection: close` when an upstream has no `keepalive`" (keepalive-trap finding above) doesn't hold for this install and needs an isolated recheck before it goes into anything public.
+* Generated VS upstream names: `vs_<ns>_<vs>_<upstream>`; a delegated VSR's upstream is `vs_transit_transit_vsr_fares_fares_fares`. A ConnectionLimit Policy writes a `limit_conn_zone` named after the policy, the VS and a hash, plus `limit_conn_status 429` in each location.
+
+### The NGINX Ingress Migration Tool (read 2026-12-03, not run)
+* Page: <https://kubernetes.nginx.org/ingress-nginx-migration.html>, F5's "NGINX Ingress Migration Tool". A browser analyzer (paste an Ingress-NGINX manifest, get the F5 equivalent) plus a CLI, `nic-migrate` (**Beta**), that runs the same engine over a directory or a live cluster. It's based on Ingress-NGINX v1.15.1 and NGINX Ingress Controller v5.8.0. Source: `github.com/nginx/kubernetes.nginx.org`, `tools/nic-migrate` (checked at commit 75ec436, 25 Nov 2026). Node 18+, no dependencies, run from a checkout.
+* Commands: `report -f DIR` (or `--kubectl -n NS`), `convert -f DIR [--target ingress] [-o OUT] [--validate]`, `checklist`. Default `convert` output is one VirtualServer per host plus Policies; `--target ingress` keeps Ingresses with `nginx.org/*` annotations. `--validate` = `kubectl apply --dry-run=server`, which (Activity 3.4) only catches schema errors, not `Invalid`. Also has `--source haproxy` and `--source traefik`.
+* Its own rule: "Neither command drops anything silently: where a construct has no equivalent on the target you choose, it is named rather than omitted."
+* **What its mapping data says about our Activity 3.1 manifest** (read from `assets/js/migration-ingress-nginx.js`; executing it in a container was blocked in this session):
+  * `use-regex` + `rewrite-target` → `nginx.org/rewrite-target` (Ingress) or VirtualServer `rewritePath`.
+  * `whitelist-source-range` → an `accessControl` Policy, attached with `nginx.org/policies` on an Ingress.
+  * `limit-rps` → a `rateLimit` Policy marked **`onIngress: false`**: with `--target ingress` it writes `nginx.org/limit-req-rate/-burst/-no-delay/-reject-code` instead. That's exactly the trap we hit by hand (rateLimit Policy on an Ingress → 500 for the host).
+  * It reproduces the community semantics: burst = rate × `limit-burst-multiplier` (default 5), `no-delay: true` ("the community controller always used nodelay"), reject code **503** (Ingress-NGINX's default; NIC's own default differs, our lab used 429). That connects to our burst-without-no-delay finding: a hand translation without `no-delay` queues instead of rejecting.
+  * `proxy-read-timeout: "5"` → `nginx.org/proxy-read-timeout` / VS `read-timeout` with a unit added (`appendTimeUnit`).
+  * `configuration-snippet` → `nginx.org/location-snippets`, and it flags `more_set_headers` (and `*_by_lua`, `modsecurity*`): "NGINX Ingress Controller does not build in: the reload fails with \"unknown directive\", for every resource. Rewrite with add_header / proxy_set_header ... (or a VirtualServer requestHeaders / responseHeaders block)."
+  * Default load balancing changes to `random two least_conn` (stated on the page).
+* Takeaway: the tool is the right first step and knows the traps we found by hand, but it is Beta and its own `--validate` uses the check that misses `Invalid`. Test traffic, not apply results.
+
 ### Rollouts and retries (Day 3)
 * **Rolling restart of 3 arrivals pods (3 s start, exits on SIGTERM) under 3 loops of 200 ms POSTs:** no probes ≈ 488 × 502 of ~1000; readiness probe only: GETs clean (retried), POSTs 2–5 × 502; readiness + `preStop` sleep 5: **0 errors** (628/628, 321/321 in the test). Each run with readiness only also had one request with no answer within 5 s: in flight when its pod's network disappeared, so no reset, and NGINX waits up to `proxy_read_timeout` (60 s).
 * **`read-timeout: 5s` → 504 after 15 s** (three `upstream timed out` lines): unlimited `next-upstream` tries, `timeout` included. `next-upstream-tries: 2` + `next-upstream-timeout: 5s` → 5.0 s.
@@ -96,6 +114,18 @@ Raw findings and clarifications collected during the sprint, to be shaped into t
 * **The twist (measured afterwards, above):** the one default the Ingress template does *not* write is upstream keepalive, and nginx 1.31 has it on. The file looks exhaustive and still hides the default that mattered most during the build.
 * **BIG-IP delta:** the generated file is the `tmsh list ... all-properties` view NGINX never had. Kubernetes does the same to its own objects: the API server fills in defaults (`kubectl get svc arrivals -n transit -o yaml` shows `sessionAffinity: None`, `internalTrafficPolicy: Cluster`). Plain `nginx -T` shows only what's written.
 
+### Day 2, Concepts 1.3: an Invalid resource removes the host's config?
+* **Q:** Talk to me about a host config being removed altogether if there's an error.
+* **A:** Bare NGINX and BIG-IP fail safe: `nginx -t` fails and the old workers keep serving; tmsh/AS3 refuse or roll back. F5's controller validates *before* rendering, so NGINX never sees the bad config: an `Invalid` VirtualServer is simply left out, `nginx -t` passes, the reload succeeds, and that host is gone (HTTPS: handshake refused; HTTP: default server 404). Other hosts are untouched. Reasons (my reading of the design, not stated by F5): the API server is the source of truth and already holds the bad version; a remembered "last good" would differ across restarts and replicas; one VS = one `server {}` block with a hole it won't guess about.
+* Three outcomes: **Refused** (schema; nothing stored), **Warning** (missing referenced object; one route 500 or TLS refused), **Invalid** (broken reference inside the object; whole host gone). Delegation limits blast radius, but a VSR that's ignored lets its paths **fall through to the parent's `/` route**: served by the wrong backend, not failed closed.
+* Production: git is the rollback; `--dry-run=server` catches only the schema; apply to staging in CI and require `STATE Valid`; alert on any STATE that isn't Valid.
+* **BIG-IP delta:** on BIG-IP a bad change fails safe; here it fails open at `apply` and closed on traffic.
+
+### Day 2, wrap-up: Kubernetes has too many objects describing objects
+* **Q (observation):** Kubernetes is overkill in how many objects describe objects describe objects.
+* **A:** The delivery chain is the same depth as BIG-IP's: VirtualServer ≈ virtual server, Secret ≈ cert/key behind the client SSL profile, Policy ≈ iRule / LTM policy, Service ≈ pool, EndpointSlice ≈ pool members, Pod ≈ node, readinessProbe ≈ monitor. The extra layers run the app (Deployment → ReplicaSet → Pod), grant permissions (ServiceAccount/Role/RoleBinding), and run the controller itself; BIG-IP never creates your servers. Each object has one owner and one controller keeping it in shape: multi-tenancy assumed from the start, where BIG-IP adds it later with partitions/AS3 tenants. Fair verdict for one team with a few services.
+* The genuinely annoying part: objects are linked by **label selectors**, not references. A typo gives a Service with no endpoints and no error: strings nobody checks, the same lesson as today's annotations.
+
 ---
 
 ## Day 1
@@ -108,3 +138,12 @@ Raw findings and clarifications collected during the sprint, to be shaped into t
 * **8/10.** Missed:
   * `s8d1q11` (load-balancing method the controller writes when nothing is set): answered **round robin**, correct is **`random two least_conn`** (C). Round robin is plain NGINX's default (no directive); the controller writes its own choice into every upstream. Same theme as the Day 1 Q&A on defaults: what's in the file is the controller's opinion, not NGINX's.
   * `s8d1q03` (no readiness probe, app needs 3 s to listen: when is the pod ready in the EndpointSlice?): correct is **as soon as its container starts, before the app listens** (C). There's no default readiness delay and nothing checks the port; that's the gap Day 3's rollout under load measures (no probes ≈ half the requests `502`).
+
+## Day 2
+
+### Day 2: Quiz
+* **7/10.** Missed:
+  * `s8d2q19` (which annotation attaches Policy resources to an Ingress): **`nginx.org/policies`** (C). The F5 names are close to Ingress-NGINX's but not the same (`use-regex` → `path-regex`, `whitelist-source-range` → a Policy attached by `nginx.org/policies`), which is why a search-and-replace on the prefix migrates nothing.
+  * `s8d2q07` (a route references a Policy that doesn't exist): **`500` on that route, other routes keep working** (C). It fails closed per route, and the resource is `Warning`, not `Invalid`, so the host stays up.
+  * `s8d2q13` (`port: eighty` in a VirtualServer upstream): **the API server refuses it, nothing is stored** (A). That's the schema check from the CRD, before the controller ever sees it; contrast with `pass: dispatcher`, which is stored and then made `Invalid` by the controller, taking the host down.
+* The three misses map onto the three outcomes of the day: Refused (q13), Warning with a per-route 500 (q07), and names that only one controller understands (annotations).

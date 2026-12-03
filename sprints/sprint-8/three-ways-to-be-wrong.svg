@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1112" viewBox="0 0 1200 1112" font-family="Lato" xml:space="preserve">
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6B7280"/></marker>
+<marker id="ah0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#047857"/></marker>
+<marker id="ah1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B45309"/></marker>
+<marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B91C1C"/></marker>
+</defs>
+<rect x="0" y="0" width="1200" height="1112" fill="#FFFFFF"/>
+<text x="24" y="46" font-size="28" fill="#1F1F1F" font-weight="bold">Three ways to be wrong</text>
+<text x="24" y="78" font-size="15.5" fill="#555555">Sprint 8 Day 2: what a mistake in a VirtualServer costs on F5 NGINX Ingress Controller, and which check catches it. On BIG-IP, and in plain</text>
+<text x="24" y="99" font-size="15.5" fill="#555555">NGINX, a bad change fails safe: it's refused and the running config stays. Here it depends on when the mistake is caught. Measured on NGINX</text>
+<text x="24" y="120" font-size="15.5" fill="#555555">Ingress Controller 5.8.0 (nginx 1.31.9), Kubernetes 1.37 on kind.</text>
+<rect x="24.0" y="147" width="200" height="40" rx="8" fill="#F3F4F6" stroke="#6B7280" stroke-width="1.5"/>
+<text x="124.0" y="172" font-size="14" fill="#1F2937" font-weight="bold" text-anchor="middle">kubectl apply</text>
+<line x1="227.0" y1="167" x2="257.0" y2="167" stroke="#6B7280" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="262.0" y="147" width="200" height="40" rx="8" fill="#ECFDF5" stroke="#047857" stroke-width="1.5"/>
+<text x="362.0" y="172" font-size="14" fill="#065F46" font-weight="bold" text-anchor="middle">API server: schema check</text>
+<line x1="465.0" y1="167" x2="495.0" y2="167" stroke="#6B7280" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="500.0" y="147" width="200" height="40" rx="8" fill="#F3F4F6" stroke="#6B7280" stroke-width="1.5"/>
+<text x="600.0" y="172" font-size="14" fill="#1F2937" font-weight="bold" text-anchor="middle">stored in etcd</text>
+<line x1="703.0" y1="167" x2="733.0" y2="167" stroke="#6B7280" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="738.0" y="147" width="200" height="40" rx="8" fill="#FFFBEB" stroke="#B45309" stroke-width="1.5"/>
+<text x="838.0" y="172" font-size="14" fill="#92400E" font-weight="bold" text-anchor="middle">controller: reference check</text>
+<line x1="941.0" y1="167" x2="971.0" y2="167" stroke="#6B7280" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="976.0" y="147" width="200" height="40" rx="8" fill="#F3F4F6" stroke="#6B7280" stroke-width="1.5"/>
+<text x="1076.0" y="172" font-size="14" fill="#1F2937" font-weight="bold" text-anchor="middle">config written + NGINX reload</text>
+<path d="M 362.0 189 L 362.0 207 L 208.0 207 L 208.0 227" fill="none" stroke="#047857" stroke-width="2" marker-end="url(#ah0)"/>
+<path d="M 838.0 189 L 838.0 207 L 600.0 207 L 600.0 227" fill="none" stroke="#B45309" stroke-width="2" marker-end="url(#ah1)"/>
+<path d="M 838.0 189 L 838.0 207 L 992.0 207 L 992.0 227" fill="none" stroke="#B91C1C" stroke-width="2" marker-end="url(#ah2)"/>
+<rect x="24.0" y="233" width="368" height="574" rx="10" fill="#FFFFFF" stroke="#047857" stroke-width="2"/>
+<path d="M 24.0 291 L 24.0 243 Q 24.0 233 34.0 233 L 382.0 233 Q 392.0 233 392.0 243 L 392.0 291 Z" fill="#047857"/>
+<text x="38.0" y="261" font-size="20" fill="#FFFFFF" font-weight="bold">1. REFUSED</text>
+<text x="38.0" y="281" font-size="13" fill="#FFFFFF">Caught by the API server, at apply</text>
+<rect x="38.0" y="305" width="340" height="70" rx="6" fill="#F9FAFB" stroke="#D1D5DB" stroke-width="1"/>
+<text x="50.0" y="327" font-size="14" fill="#047857" font-weight="bold" font-family="DejaVu Sans Mono">port: eighty</text>
+<text x="50.0" y="347" font-size="11.5" fill="#4B5563" font-family="DejaVu Sans Mono">spec.upstreams[0].port ... must be of type</text>
+<text x="50.0" y="363" font-size="11.5" fill="#4B5563" font-family="DejaVu Sans Mono">integer</text>
+<text x="38.0" y="402" font-size="13.5" fill="#1F2937" font-weight="bold">Stored? No. Nothing reaches the controller.</text>
+<text x="38.0" y="421" font-size="13.5" fill="#047857" font-weight="bold">Costs nothing. The site keeps running on the</text>
+<text x="38.0" y="440" font-size="13.5" fill="#047857" font-weight="bold">previous version.</text>
+<rect x="38.0" y="460" width="340" height="92" rx="6" fill="#F3F4F6" stroke="#374151" stroke-width="1"/>
+<text x="50.0" y="480" font-size="11.5" fill="#374151" font-weight="bold">DEFAULT</text>
+<text x="50.0" y="500" font-size="13" fill="#1F2937">Every field is checked against the CRD schema:</text>
+<text x="50.0" y="518" font-size="13" fill="#1F2937">types, required fields, unknown fields. The</text>
+<text x="50.0" y="536" font-size="13" fill="#1F2937">same as tmsh refusing a command.</text>
+<rect x="38.0" y="562" width="340" height="92" rx="6" fill="#FEF2F2" stroke="#B91C1C" stroke-width="1"/>
+<text x="50.0" y="582" font-size="11.5" fill="#B91C1C" font-weight="bold">TRAP</text>
+<text x="50.0" y="602" font-size="13" fill="#1F2937">This is the only check kubectl apply</text>
+<text x="50.0" y="620" font-size="13" fill="#1F2937">--dry-run=server runs. A clean dry run says</text>
+<text x="50.0" y="638" font-size="13" fill="#1F2937">nothing about the two columns to the right.</text>
+<rect x="38.0" y="664" width="340" height="56" rx="6" fill="#F0FDF4" stroke="#15803D" stroke-width="1"/>
+<text x="50.0" y="684" font-size="11.5" fill="#15803D" font-weight="bold">SET IT</text>
+<text x="50.0" y="704" font-size="13" fill="#1F2937">Treat dry run as a lint, not a test.</text>
+<rect x="416.0" y="233" width="368" height="574" rx="10" fill="#FFFFFF" stroke="#B45309" stroke-width="2"/>
+<path d="M 416.0 291 L 416.0 243 Q 416.0 233 426.0 233 L 774.0 233 Q 784.0 233 784.0 243 L 784.0 291 Z" fill="#B45309"/>
+<text x="430.0" y="261" font-size="20" fill="#FFFFFF" font-weight="bold">2. WARNING</text>
+<text x="430.0" y="281" font-size="13" fill="#FFFFFF">Caught by the controller, after it is stored</text>
+<rect x="430.0" y="305" width="340" height="70" rx="6" fill="#F9FAFB" stroke="#D1D5DB" stroke-width="1"/>
+<text x="442.0" y="327" font-size="14" fill="#B45309" font-weight="bold" font-family="DejaVu Sans Mono">secret: transit-tls-2027</text>
+<text x="442.0" y="347" font-size="11.5" fill="#4B5563" font-family="DejaVu Sans Mono">TLS secret transit-tls-2027 is invalid: secret</text>
+<text x="442.0" y="363" font-size="11.5" fill="#4B5563" font-family="DejaVu Sans Mono">... doesn't exist</text>
+<text x="430.0" y="402" font-size="13.5" fill="#1F2937" font-weight="bold">Stored? Yes, and applied with a hole in it.</text>
+<text x="430.0" y="421" font-size="13.5" fill="#B45309" font-weight="bold">Costs one piece: HTTPS for this host is</text>
+<text x="430.0" y="440" font-size="13.5" fill="#B45309" font-weight="bold">refused. A missing Policy costs one route</text>
+<text x="430.0" y="459" font-size="13.5" fill="#B45309" font-weight="bold">(500).</text>
+<rect x="430.0" y="479" width="340" height="74" rx="6" fill="#F3F4F6" stroke="#374151" stroke-width="1"/>
+<text x="442.0" y="499" font-size="11.5" fill="#374151" font-weight="bold">DEFAULT</text>
+<text x="442.0" y="519" font-size="13" fill="#1F2937">A missing referenced object fails closed, for</text>
+<text x="442.0" y="537" font-size="13" fill="#1F2937">that piece only. The other routes keep working.</text>
+<rect x="430.0" y="563" width="340" height="110" rx="6" fill="#FEF2F2" stroke="#B91C1C" stroke-width="1"/>
+<text x="442.0" y="583" font-size="11.5" fill="#B91C1C" font-weight="bold">TRAP</text>
+<text x="442.0" y="603" font-size="13" fill="#1F2937">HTTP still 301s clients to the HTTPS that no</text>
+<text x="442.0" y="621" font-size="13" fill="#1F2937">longer works. And an ignored VirtualServerRoute</text>
+<text x="442.0" y="639" font-size="13" fill="#1F2937">does not fail: its paths fall through to the</text>
+<text x="442.0" y="657" font-size="13" fill="#1F2937">parent's / route, the wrong app.</text>
+<rect x="430.0" y="683" width="340" height="92" rx="6" fill="#F0FDF4" stroke="#15803D" stroke-width="1"/>
+<text x="442.0" y="703" font-size="11.5" fill="#15803D" font-weight="bold">SET IT</text>
+<text x="442.0" y="723" font-size="13" fill="#1F2937">Create Secrets and Policies before the resource</text>
+<text x="442.0" y="741" font-size="13" fill="#1F2937">that names them. Alert on any STATE that is not</text>
+<text x="442.0" y="759" font-size="13" fill="#1F2937">Valid.</text>
+<rect x="808.0" y="233" width="368" height="574" rx="10" fill="#FFFFFF" stroke="#B91C1C" stroke-width="2"/>
+<path d="M 808.0 291 L 808.0 243 Q 808.0 233 818.0 233 L 1166.0 233 Q 1176.0 233 1176.0 243 L 1176.0 291 Z" fill="#B91C1C"/>
+<text x="822.0" y="261" font-size="20" fill="#FFFFFF" font-weight="bold">3. INVALID</text>
+<text x="822.0" y="281" font-size="13" fill="#FFFFFF">Caught by the controller, after it is stored</text>
+<rect x="822.0" y="305" width="340" height="70" rx="6" fill="#F9FAFB" stroke="#D1D5DB" stroke-width="1"/>
+<text x="834.0" y="327" font-size="14" fill="#B91C1C" font-weight="bold" font-family="DejaVu Sans Mono">pass: dispatcher</text>
+<text x="834.0" y="347" font-size="11.5" fill="#4B5563" font-family="DejaVu Sans Mono">spec.routes[2].action.pass: Not found:</text>
+<text x="834.0" y="363" font-size="11.5" fill="#4B5563" font-family="DejaVu Sans Mono">"dispatcher"</text>
+<text x="822.0" y="402" font-size="13.5" fill="#1F2937" font-weight="bold">Stored? Yes. The good version is already</text>
+<text x="822.0" y="421" font-size="13.5" fill="#1F2937" font-weight="bold">overwritten.</text>
+<text x="822.0" y="440" font-size="13.5" fill="#B91C1C" font-weight="bold">Costs the whole host: HTTPS fails at the</text>
+<text x="822.0" y="459" font-size="13.5" fill="#B91C1C" font-weight="bold">handshake, HTTP gets the default server's 404.</text>
+<rect x="822.0" y="479" width="340" height="92" rx="6" fill="#F3F4F6" stroke="#374151" stroke-width="1"/>
+<text x="834.0" y="499" font-size="11.5" fill="#374151" font-weight="bold">DEFAULT</text>
+<text x="834.0" y="519" font-size="13" fill="#1F2937">The controller leaves the host out of the</text>
+<text x="834.0" y="537" font-size="13" fill="#1F2937">config. nginx -t passes, the reload succeeds,</text>
+<text x="834.0" y="555" font-size="13" fill="#1F2937">the host is gone.</text>
+<rect x="822.0" y="581" width="340" height="110" rx="6" fill="#FEF2F2" stroke="#B91C1C" stroke-width="1"/>
+<text x="834.0" y="601" font-size="11.5" fill="#B91C1C" font-weight="bold">TRAP</text>
+<text x="834.0" y="621" font-size="13" fill="#1F2937">One typo in the /dispatch route took /arrivals</text>
+<text x="834.0" y="639" font-size="13" fill="#1F2937">and TLS down too. There is no last good config</text>
+<text x="834.0" y="657" font-size="13" fill="#1F2937">to fall back on: the API server holds only the</text>
+<text x="834.0" y="675" font-size="13" fill="#1F2937">bad one.</text>
+<rect x="822.0" y="701" width="340" height="92" rx="6" fill="#F0FDF4" stroke="#15803D" stroke-width="1"/>
+<text x="834.0" y="721" font-size="11.5" fill="#15803D" font-weight="bold">SET IT</text>
+<text x="834.0" y="741" font-size="13" fill="#1F2937">Git is the rollback. Apply to a staging</text>
+<text x="834.0" y="759" font-size="13" fill="#1F2937">controller in CI and require STATE Valid before</text>
+<text x="834.0" y="777" font-size="13" fill="#1F2937">production.</text>
+<rect x="24" y="825" width="1152" height="40" rx="8" fill="#1F2937" stroke="#1F2937" stroke-width="1"/>
+<text x="40" y="850" font-size="14.5" fill="#FFFFFF" font-weight="bold">BIG-IP and plain NGINX:</text>
+<text x="208" y="850" font-size="14.5" fill="#E5E7EB">all three are refused. tmsh and AS3 roll back, nginx -t fails and the old workers keep serving. Here only column 1 fails safe.</text>
+<rect x="24" y="895" width="1152" height="26" rx="5" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.2"/>
+<text x="36" y="913" font-size="13" fill="#1D4ED8" font-weight="bold">APPLIED ≠ WORKING  ·  an Ingress-NGINX manifest applied to F5's controller: Normal AddedOrUpdated, and none of it happened. Unknown annotations are stored and ignored.</text>
+<rect x="24.0" y="933" width="220" height="117" rx="7" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
+<text x="34.0" y="951" font-size="11.5" fill="#1E40AF" font-weight="bold" font-family="DejaVu Sans Mono">use-regex + rewrite-target</text>
+<text x="34.0" y="970" font-size="12" fill="#B91C1C">regex became a literal path:</text>
+<text x="34.0" y="986" font-size="12" fill="#B91C1C">/api/next → 404</text>
+<text x="34.0" y="1008" font-size="12" fill="#15803D" font-weight="bold">→ nginx.org/path-regex +</text>
+<text x="34.0" y="1024" font-size="12" fill="#15803D" font-weight="bold">   nginx.org/rewrite-target</text>
+<rect x="257.0" y="933" width="220" height="117" rx="7" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
+<text x="267.0" y="951" font-size="11.5" fill="#1E40AF" font-weight="bold" font-family="DejaVu Sans Mono">whitelist-source-range</text>
+<text x="267.0" y="970" font-size="12" fill="#B91C1C">ignored: 200 from any address</text>
+<text x="267.0" y="992" font-size="12" fill="#15803D" font-weight="bold">→ accessControl Policy, attached</text>
+<text x="267.0" y="1008" font-size="12" fill="#15803D" font-weight="bold">   with nginx.org/policies</text>
+<rect x="490.0" y="933" width="220" height="117" rx="7" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
+<text x="500.0" y="951" font-size="11.5" fill="#1E40AF" font-weight="bold" font-family="DejaVu Sans Mono">limit-rps: "2"</text>
+<text x="500.0" y="970" font-size="12" fill="#B91C1C">ignored: no limit at all</text>
+<text x="500.0" y="992" font-size="12" fill="#15803D" font-weight="bold">→ nginx.org/limit-req-* +</text>
+<text x="500.0" y="1008" font-size="12" fill="#15803D" font-weight="bold">   no-delay. A rateLimit Policy on</text>
+<text x="500.0" y="1024" font-size="12" fill="#15803D" font-weight="bold">   an Ingress: host 500</text>
+<rect x="723.0" y="933" width="220" height="117" rx="7" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
+<text x="733.0" y="951" font-size="11.5" fill="#1E40AF" font-weight="bold" font-family="DejaVu Sans Mono">proxy-read-timeout: "5"</text>
+<text x="733.0" y="970" font-size="12" fill="#B91C1C">ignored: stays at the 60s</text>
+<text x="733.0" y="986" font-size="12" fill="#B91C1C">default</text>
+<text x="733.0" y="1008" font-size="12" fill="#15803D" font-weight="bold">→ nginx.org/proxy-read-timeout:</text>
+<text x="733.0" y="1024" font-size="12" fill="#15803D" font-weight="bold">   5s</text>
+<rect x="956.0" y="933" width="220" height="117" rx="7" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
+<text x="966.0" y="951" font-size="11.5" fill="#1E40AF" font-weight="bold" font-family="DejaVu Sans Mono">configuration-snippet</text>
+<text x="966.0" y="970" font-size="12" fill="#B91C1C">ignored. more_set_headers isn't</text>
+<text x="966.0" y="986" font-size="12" fill="#B91C1C">built into F5's NGINX</text>
+<text x="966.0" y="1008" font-size="12" fill="#15803D" font-weight="bold">→ VirtualServer responseHeaders</text>
+<text x="966.0" y="1024" font-size="12" fill="#15803D" font-weight="bold">   (snippets are off by default)</text>
+<text x="24" y="1072" font-size="13.5" fill="#1F2937" font-weight="bold">Start with F5's NGINX Ingress Migration Tool (kubernetes.nginx.org/ingress-nginx-migration.html): it names what has no equivalent instead of dropping it.</text>
+<text x="24" y="1092" font-size="13.5" fill="#555555">Then test the traffic, not the apply.</text>
+</svg>
