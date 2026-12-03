@@ -255,3 +255,6 @@ sprints/*/zta-side-quest/state/
 
 # Sprint 8+: the learner's own manifests (lab/work/) and port-forward pidfiles
 sprints/*/lab/work/
+
+# kubeconfig folders (cluster admin credentials)
+.kube/
