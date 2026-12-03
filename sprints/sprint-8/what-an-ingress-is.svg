@@ -1,0 +1,173 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1096" viewBox="0 0 1200 1096" font-family="Lato" xml:space="preserve">
+<rect x="0" y="0" width="1200" height="1096" fill="#FFFFFF"/>
+<text x="24" y="46" font-size="28" fill="#1F1F1F" font-weight="bold">What an Ingress actually is</text>
+<text x="24" y="78" font-size="15.5" fill="#555555">Sprint 8 Day 1: Copperline Transit's first Ingress on F5 NGINX Ingress Controller. Which pieces are only data, which pieces run,</text>
+<text x="24" y="99" font-size="15.5" fill="#555555">and what the controller writes. Measured on NGINX Ingress Controller 5.8.0 (nginx 1.31.9), Kubernetes 1.37 on kind.</text>
+<rect x="24" y="116" width="92" height="22" rx="5" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.2" stroke-dasharray="5 3"/>
+<text x="70" y="132" font-size="11.5" fill="#1D4ED8" text-anchor="middle" font-weight="bold">DECLARED</text>
+<rect x="126" y="116" width="58" height="22" rx="5" fill="#1F2937" stroke="#1F2937" stroke-width="1.2"/>
+<text x="155" y="132" font-size="11.5" fill="#FFFFFF" text-anchor="middle" font-weight="bold">RUNS</text>
+<rect x="194" y="116" width="80" height="22" rx="5" fill="#F0FDF4" stroke="#15803D" stroke-width="1.2"/>
+<text x="234" y="132" font-size="11.5" fill="#15803D" text-anchor="middle" font-weight="bold">WRITTEN</text>
+<text x="290" y="132" font-size="13" fill="#555555">an object in the API server, data only  ·  a process or kernel rule that does work  ·  config the controller generates</text>
+
+<!-- ============ DECLARED ============ -->
+<rect x="24" y="158" width="1152" height="26" rx="5" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.2"/>
+<text x="36" y="176" font-size="13" fill="#1D4ED8" font-weight="bold">DECLARED  ·  objects stored in the API server (etcd). Nothing here listens, routes or runs: an Ingress on its own does nothing.</text>
+
+<g font-size="16.5" font-weight="bold" fill="#1D4ED8">
+<rect x="24" y="198" width="214" height="54" rx="8" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.5" stroke-dasharray="7 4"/>
+<text x="36" y="222">Ingress</text>
+<rect x="259.5" y="198" width="214" height="54" rx="8" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.5" stroke-dasharray="7 4"/>
+<text x="271.5" y="222">IngressClass</text>
+<rect x="495" y="198" width="214" height="54" rx="8" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.5" stroke-dasharray="7 4"/>
+<text x="507" y="222">Service</text>
+<rect x="730.5" y="198" width="214" height="54" rx="8" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.5" stroke-dasharray="7 4"/>
+<text x="742.5" y="222">EndpointSlice</text>
+<rect x="966" y="198" width="214" height="54" rx="8" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.5" stroke-dasharray="7 4"/>
+<text x="978" y="222">Deployment</text>
+</g>
+<g font-size="12" fill="#1E40AF" font-family="DejaVu Sans Mono">
+<text x="36" y="241">transit</text>
+<text x="271.5" y="241">nginx</text>
+<text x="507" y="241">arrivals</text>
+<text x="742.5" y="241">arrivals-xxxxx</text>
+<text x="978" y="241">arrivals-v1</text>
+</g>
+
+<g stroke="#D1D5DB" stroke-width="1" fill="#F9FAFB">
+<rect x="24" y="262" width="214" height="104" rx="6"/>
+<rect x="259.5" y="262" width="214" height="104" rx="6"/>
+<rect x="495" y="262" width="214" height="104" rx="6"/>
+<rect x="730.5" y="262" width="214" height="104" rx="6"/>
+<rect x="966" y="262" width="214" height="104" rx="6"/>
+</g>
+<g font-size="12" fill="#374151">
+<!-- Ingress -->
+<circle cx="40" cy="278" r="3.2" fill="#1D4ED8"/><text x="49" y="282">host + path → Service:port</text>
+<circle cx="40" cy="295" r="3.2" fill="#1D4ED8"/><text x="49" y="299">ingressClassName: nginx</text>
+<text x="49" y="323" fill="#6B7280">BIG-IP: an AS3 declaration</text>
+<text x="49" y="340" fill="#6B7280">that nobody has posted yet</text>
+<!-- IngressClass -->
+<circle cx="275.5" cy="278" r="3.2" fill="#1D4ED8"/><text x="284.5" y="282">spec.controller names who</text>
+<text x="284.5" y="299">acts: nginx.org/ingress-controller</text>
+<circle cx="275.5" cy="312" r="3.2" fill="#B91C1C"/><text x="284.5" y="316" fill="#B91C1C">the retired community one is</text>
+<text x="284.5" y="333" fill="#B91C1C">also named nginx: read the</text>
+<text x="284.5" y="350" fill="#B91C1C">controller, not the name</text>
+<!-- Service -->
+<circle cx="511" cy="278" r="3.2" fill="#1D4ED8"/><text x="520" y="282">label selector + ClusterIP</text>
+<circle cx="511" cy="295" r="3.2" fill="#1D4ED8"/><text x="520" y="299">for NIC, only a lookup key:</text>
+<text x="520" y="316">which EndpointSlice to read</text>
+<text x="520" y="340" fill="#6B7280">BIG-IP: a pool defined</text>
+<text x="520" y="357" fill="#6B7280">by a query, not a list</text>
+<!-- EndpointSlice -->
+<circle cx="746.5" cy="278" r="3.2" fill="#1D4ED8"/><text x="755.5" y="282">pod IPs + ready flags,</text>
+<text x="755.5" y="299">kept current by Kubernetes</text>
+<circle cx="746.5" cy="312" r="3.2" fill="#1D4ED8"/><text x="755.5" y="316">nobody types a pod IP</text>
+<text x="755.5" y="340" fill="#6B7280">BIG-IP: the pool member list</text>
+<text x="755.5" y="357" fill="#6B7280">and each member's status</text>
+<!-- Deployment -->
+<circle cx="982" cy="278" r="3.2" fill="#1D4ED8"/><text x="991" y="282">keep 3 pods of this template</text>
+<circle cx="982" cy="295" r="3.2" fill="#B91C1C"/><text x="991" y="299" fill="#B91C1C">a replaced pod comes back</text>
+<text x="991" y="316" fill="#B91C1C">with a new name and IP</text>
+<text x="991" y="340" fill="#6B7280">BIG-IP: none; a pool that</text>
+<text x="991" y="357" fill="#6B7280">replaces its own members</text>
+</g>
+
+<!-- ============ RUNS ============ -->
+<rect x="24" y="386" width="1152" height="26" rx="5" fill="#F3F4F6" stroke="#1F2937" stroke-width="1.2"/>
+<text x="36" y="404" font-size="13" fill="#1F2937" font-weight="bold">RUNS  ·  the processes and kernel rules that act on those objects. They watch the API server and keep reality matching it.</text>
+
+<rect x="16" y="420" width="701" height="196" rx="10" fill="none" stroke="#9CA3AF" stroke-width="1.2"/>
+<rect x="30" y="413" width="474" height="16" fill="#FFFFFF"/>
+<text x="36" y="425" font-size="12" fill="#4B5563" font-weight="bold">ONE POD (NGINX INGRESS CONTROLLER), ONE CONTAINER, TWO PROCESSES</text>
+
+<rect x="24" y="438" width="332" height="54" rx="8" fill="#1F2937" stroke="#1F2937" stroke-width="1.5"/>
+<text x="36" y="462" font-size="16.5" fill="#FFFFFF" font-weight="bold">Controller</text>
+<text x="36" y="481" font-size="12" fill="#D1D5DB" font-family="DejaVu Sans Mono">Go · the main process</text>
+<path d="M359,456 L371,465 L359,474 z" fill="#9CA3AF"/>
+<rect x="377" y="438" width="332" height="54" rx="8" fill="#1F2937" stroke="#1F2937" stroke-width="1.5"/>
+<text x="389" y="462" font-size="16.5" fill="#FFFFFF" font-weight="bold">NGINX</text>
+<text x="389" y="481" font-size="12" fill="#D1D5DB" font-family="DejaVu Sans Mono">nginx 1.31.9 · started by the controller</text>
+<rect x="730.5" y="438" width="214" height="54" rx="8" fill="#1F2937" stroke="#1F2937" stroke-width="1.5"/>
+<text x="742.5" y="462" font-size="16.5" fill="#FFFFFF" font-weight="bold">kubelet</text>
+<text x="742.5" y="481" font-size="12" fill="#D1D5DB" font-family="DejaVu Sans Mono">every node</text>
+<rect x="966" y="438" width="214" height="54" rx="8" fill="#1F2937" stroke="#1F2937" stroke-width="1.5"/>
+<text x="978" y="462" font-size="16.5" fill="#FFFFFF" font-weight="bold">kube-proxy</text>
+<text x="978" y="481" font-size="12" fill="#D1D5DB" font-family="DejaVu Sans Mono">every node · iptables</text>
+
+<g stroke="#D1D5DB" stroke-width="1" fill="#F9FAFB">
+<rect x="24" y="502" width="332" height="104" rx="6"/>
+<rect x="377" y="502" width="332" height="104" rx="6"/>
+<rect x="730.5" y="502" width="214" height="104" rx="6"/>
+<rect x="966" y="502" width="214" height="104" rx="6"/>
+</g>
+<g font-size="12" fill="#374151">
+<!-- Controller -->
+<circle cx="40" cy="518" r="3.2" fill="#1D4ED8"/><text x="49" y="522">watches Ingress, IngressClass, Service,</text>
+<text x="49" y="539">EndpointSlice and Secret objects</text>
+<circle cx="40" cy="552" r="3.2" fill="#1D4ED8"/><text x="49" y="556">fills a template → conf.d/transit-transit.conf,</text>
+<text x="49" y="573">then reloads NGINX</text>
+<text x="49" y="597" fill="#6B7280">BIG-IP: CIS, living in the same box as the data plane</text>
+<!-- NGINX -->
+<circle cx="393" cy="518" r="3.2" fill="#1D4ED8"/><text x="402" y="522">proxies straight to pod IPs: the ClusterIP</text>
+<text x="402" y="539">and kube-proxy are skipped</text>
+<circle cx="393" cy="552" r="3.2" fill="#B91C1C"/><text x="402" y="556" fill="#B91C1C">open source: every pod change is a reload</text>
+<text x="402" y="573" fill="#B91C1C">(scale 3→5: 2 reloads, 5→3: 4)</text>
+<text x="402" y="597" fill="#6B7280">BIG-IP: TMM, but its pool is rewritten as a file</text>
+<!-- kubelet -->
+<circle cx="746.5" cy="518" r="3.2" fill="#1D4ED8"/><text x="755.5" y="522">runs the readiness probe,</text>
+<text x="755.5" y="539">sets ready in the slice</text>
+<circle cx="746.5" cy="552" r="3.2" fill="#B91C1C"/><text x="755.5" y="556" fill="#B91C1C">no probe = ready the moment</text>
+<text x="755.5" y="573" fill="#B91C1C">the container starts</text>
+<text x="755.5" y="597" fill="#6B7280">BIG-IP: a monitor on the node</text>
+<!-- kube-proxy -->
+<circle cx="982" cy="518" r="3.2" fill="#1D4ED8"/><text x="991" y="522">turns Services into DNAT:</text>
+<text x="991" y="539">ClusterIP, NodePort 30080</text>
+<circle cx="982" cy="552" r="3.2" fill="#1D4ED8"/><text x="991" y="556">random per connection, no L7</text>
+<text x="991" y="580" fill="#6B7280">BIG-IP: a VIP on every node</text>
+<text x="991" y="597" fill="#6B7280">with no listener anywhere</text>
+</g>
+
+<!-- ============ WRITTEN ============ -->
+<rect x="24" y="636" width="1152" height="26" rx="5" fill="#F0FDF4" stroke="#15803D" stroke-width="1.2"/>
+<text x="36" y="654" font-size="13" fill="#15803D" font-weight="bold">WRITTEN  ·  what the controller generated from the 20-line Ingress: /etc/nginx/conf.d/transit-transit.conf (arrivals part, trimmed)</text>
+
+<rect x="24" y="674" width="700" height="278" rx="6" fill="#F9FAFB" stroke="#15803D" stroke-width="1.2"/>
+<g font-size="12" fill="#1F2937" font-family="DejaVu Sans Mono">
+<text x="40" y="698">upstream transit-transit-transit.copperline.test-arrivals-80 {</text>
+<text x="40" y="715">    random two least_conn;</text>
+<text x="40" y="732">    server 10.244.1.3:8080 max_fails=1 fail_timeout=10s max_conns=0;</text>
+<text x="40" y="749">    server 10.244.1.7:8080 max_fails=1 fail_timeout=10s max_conns=0;</text>
+<text x="40" y="766">    server 10.244.2.4:8080 max_fails=1 fail_timeout=10s max_conns=0;</text>
+<text x="40" y="783">}</text>
+<text x="40" y="800">server {</text>
+<text x="40" y="817">    listen 80;</text>
+<text x="40" y="834">    server_tokens on;</text>
+<text x="40" y="851">    server_name transit.copperline.test;</text>
+<text x="40" y="868">    location "/arrivals" {</text>
+<text x="40" y="885">        proxy_read_timeout 60s;  client_max_body_size 1m;  ...</text>
+<text x="40" y="902">        proxy_pass http://transit-transit-transit.copperline.test-arrivals-80;</text>
+<text x="40" y="919">    }</text>
+<text x="40" y="936">}</text>
+</g>
+<g font-size="12.5" fill="#374151">
+<text x="740" y="715">← the controller's choice (plain NGINX: round robin)</text>
+<text x="740" y="732">← pod IPs from the EndpointSlice; the Service's</text>
+<text x="755" y="749">ClusterIP appears nowhere in the file</text>
+<text x="740" y="766" fill="#15803D">← NGINX defaults, written out on every server</text>
+<text x="740" y="834" fill="#15803D">← a default, written out: version in every response</text>
+<text x="740" y="868" fill="#B91C1C">← a character prefix: /arrivalsboard matches too,</text>
+<text x="755" y="885" fill="#B91C1C">though the spec says path elements</text>
+<text x="740" y="902" fill="#15803D">← timeouts and body size, written out per location</text>
+<text x="740" y="928" fill="#B91C1C" font-weight="bold">Not written: keepalive. nginx 1.31 reuses upstream</text>
+<text x="740" y="945" fill="#B91C1C" font-weight="bold">connections by default (4 idle after 6 requests).</text>
+</g>
+
+<!-- ============ PATH ============ -->
+<rect x="24" y="972" width="1152" height="64" rx="6" fill="#F9FAFB" stroke="#9CA3AF" stroke-width="1.2"/>
+<text x="36" y="996" font-size="13" fill="#1F2937"><tspan font-weight="bold">One request:  </tspan>host :8098 → Docker port map → s8-control-plane :30080 (kube-proxy NodePort rule) → NGINX in the controller pod → arrivals pod :8080</text>
+<text x="36" y="1022" font-size="13" fill="#B91C1C">externalTrafficPolicy: Cluster SNATs: the app's X-Real-IP was 10.244.0.1, not the client. Local keeps the client, but only nodes running the controller answer.</text>
+
+<text x="24" y="1072" font-size="12.5" fill="#9CA3AF">Sprint 8 · NGINX Learning Journey · What an Ingress actually is</text>
+</svg>

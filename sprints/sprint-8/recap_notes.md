@@ -70,3 +70,41 @@ Raw findings and clarifications collected during the sprint, to be shaped into t
 * `kind load docker-image` failed on Docker 29 (`ctr: content digest ... not found`); the nodes pull images from Docker Hub instead.
 * With all nodes not yet Ready, the first apply put every pod on one worker; `lab.sh up` now waits for all three.
 * After the host restarted, the cluster came back but some pods on one worker were unreachable from the other (routes looked right; restarting kindnet fixed part of it). `lab.sh check` now tests every app pod from the client pod; the fix is `./lab.sh down && ./lab.sh up`.
+
+### Day 1 run (user's cluster, read-only checks)
+* **The Ingress config writes no `keepalive` and no `Connection` header**, yet NGINX reuses upstream connections: after 6 requests through `transit.copperline.test/arrivals/x`, the controller pod held **4 ESTABLISHED** sockets to pods on :8080 (`/proc/net/tcp`, state `01`). That's nginx 1.29.7+'s default (keepalive on, HTTP/1.1, no `Connection` sent), not something the controller chose. The main `nginx.conf` has `map $http_upgrade $default_connection_header { default ""; }` and the `$vs_connection_header` map, but the Ingress locations don't use either. So the generated file writes out many defaults (`max_fails=1 fail_timeout=10s max_conns=0`, `server_tokens on`, `proxy_*_timeout 60s`, `client_max_body_size 1m`, `proxy_buffering on`), **but not the one that bit during the build**. Correction to the Day 1 Q&A answer ("NIC's default `keepalive: 0` sends `Connection: close`"): that describes the VirtualServer path in the keepalive-trap finding above, not this Ingress; recheck on a VS on Day 2.
+* Generated upstream name: `<namespace>-<ingress>-<host>-<service>-<port>` (`transit-transit-transit.copperline.test-arrivals-80`), with `zone ... 256k`. The server block also sets `$resource_type/_name/_namespace` and `$service` per location (for logging).
+
+---
+
+## Q&A During the Sprint
+
+### Day 1, Setup: where does kind map host 8098/8099?
+* **Q:** `nic-values.yaml` says "kind maps host 8098/8099 to these NodePorts". Where is that map?
+* **A:** `lab/kind.yaml`, `extraPortMappings` on the control-plane node (30080→8098, 30443→8099, 30086→8086, 30087→8087). It's a Docker port publish of the node container, fixed when the cluster is created. It works only with two settings in `nic-values.yaml`: fixed `nodePort`s (otherwise Kubernetes picks a random port in 30000–32767) and `nodeSelector` + control-plane `tolerations`, so the controller pod runs on the one node that has the mapping. Path: host:8098 → Docker DNAT → `s8-control-plane`:30080 → kube-proxy NodePort rule → NIC pod :80.
+* **BIG-IP delta:** the Docker map stands in for the outside VIP that `type: LoadBalancer` would get from a cloud (or from CIS/MetalLB on premises); the NodePort is a listener that exists as a kernel rule on every node.
+
+### Day 1, Concepts 1.5: is the Ingress a config blob the controller applies to the Service?
+* **Q:** Controller (Go), the NodePort Service, "both pods", and the Ingress as a config blob the controller applies to the Service?
+* **A:** The Ingress is a config blob (a declaration in the API server, inert on its own), but it's **not applied to the Service**. The controller renders it into `nginx.conf` **in its own pod**. That pod has one container with two processes: the Go controller (main process) and the NGINX master it starts, sharing a filesystem. Two different kinds of Service are involved: the **NodePort Service** (`nic-nginx-ingress-controller`) is only the front door to the NIC pod, made once by Helm, never touched by Ingresses; the **backend Service** named in the Ingress (`arrivals`) is only a **lookup key**: the controller follows it to its EndpointSlices and writes the ready pod IPs into an `upstream`. NGINX proxies straight to pod IPs, bypassing the ClusterIP and kube-proxy.
+* **BIG-IP delta:** CIS and the data plane in one pod; the app Service + EndpointSlices = a pool fed by service discovery; the controller's real job is keeping that pool (the `upstream` block) current, at the cost of a reload per change on open source.
+* This became the Day 1 infographic (`what-an-ingress-is.svg/.png`).
+
+### Day 1, Activity 3.6: the controller writes defaults out
+* **Q (observation):** Interesting to see defaults written out in the generated config, since many defaults in a hand-written nginx.conf aren't even addressable.
+* **A:** A Go template renders every field of a struct, so every value gets printed: `max_fails=1 fail_timeout=10s`, `proxy_*_timeout 60s`, `client_max_body_size 1m`, `server_tokens on`. They're the **controller's** defaults, mostly equal to NGINX's; where they differ is where surprises live, and you change them only through the NIC ConfigMap or annotations. "Not addressable" is true for absence-type defaults: no `proxy_pass` "none" value, upstream `keepalive` historically refused `0`, the compiled-in `listen`/`error_log`. Value-type defaults (timeouts, sizes, `max_fails`, `server_tokens`) can be written and pass `nginx -t`; NIC just writes them everywhere.
+* **The twist (measured afterwards, above):** the one default the Ingress template does *not* write is upstream keepalive, and nginx 1.31 has it on. The file looks exhaustive and still hides the default that mattered most during the build.
+* **BIG-IP delta:** the generated file is the `tmsh list ... all-properties` view NGINX never had. Kubernetes does the same to its own objects: the API server fills in defaults (`kubectl get svc arrivals -n transit -o yaml` shows `sessionAffinity: None`, `internalTrafficPolicy: Cluster`). Plain `nginx -T` shows only what's written.
+
+---
+
+## Day 1
+
+### Day 1: For the recap (user's notes)
+* **Infographic source: concept 1.5, "What an Ingress Controller Is"** (user, tentative at the time). Focus: what an Ingress actually is, with components (things that run) and declarations (objects that are only data) clearly separated for the reader. Built as `what-an-ingress-is.svg/.png`: three bands, DECLARED (Ingress, IngressClass, Service, EndpointSlice, Deployment), RUNS (NIC pod = controller + NGINX, kubelet, kube-proxy), WRITTEN (the generated `transit-transit.conf`, annotated), plus one request's path.
+* **Possible follow-up (on hold):** a short brief on `kubectl` and `helm` for readers who've never used either.
+
+### Day 1: Quiz
+* **8/10.** Missed:
+  * `s8d1q11` (load-balancing method the controller writes when nothing is set): answered **round robin**, correct is **`random two least_conn`** (C). Round robin is plain NGINX's default (no directive); the controller writes its own choice into every upstream. Same theme as the Day 1 Q&A on defaults: what's in the file is the controller's opinion, not NGINX's.
+  * `s8d1q03` (no readiness probe, app needs 3 s to listen: when is the pod ready in the EndpointSlice?): correct is **as soon as its container starts, before the app listens** (C). There's no default readiness delay and nothing checks the port; that's the gap Day 3's rollout under load measures (no probes ≈ half the requests `502`).
