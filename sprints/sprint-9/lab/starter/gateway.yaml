@@ -1,0 +1,32 @@
+# Copperline Transit's edge on NGINX Gateway Fabric: the sprint lab starter.
+# Copy this folder:  cp -r starter work/sprint   then edit work/sprint/ and apply it with
+#   kubectl apply -f work/sprint/
+# The requirements are in sprints/sprint-9/README.md, section 4. Add files to work/sprint/ as you need them.
+#
+# TODO  1  HTTPS with the security team's certificate (it stays in namespace certs); plain HTTP is redirected to HTTPS
+# TODO  2  Routes for /, /arrivals and /dispatch on transit.copperline.test
+# TODO  3  /fares belongs to the fares team, in their namespace; no other namespace may attach routes to this Gateway
+# TODO  4  The fares rate limit
+# TODO  5  The arrivals canary
+# TODO  6  Dispatchers sign in; the dispatch app never sees the credentials
+# TODO  7  At most 5 seconds for an arrivals answer
+# TODO  8  Zero-downtime restarts of arrivals v1 (see arrivals-v1.yaml)
+# TODO  9  A half-broken arrivals pod doesn't reach clients
+# TODO 10  The vehicle tracker (gRPC) on tracker.copperline.test, with its canary
+# TODO 11  The fares team runs fares.copperline.test themselves
+# TODO 12  Request body limits
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: copperline
+  namespace: edge
+spec:
+  gatewayClassName: nginx
+  listeners:
+  - name: http
+    port: 80
+    protocol: HTTP
+    hostname: "*.copperline.test"
+    allowedRoutes:
+      namespaces:
+        from: Same

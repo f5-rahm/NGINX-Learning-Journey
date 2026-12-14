@@ -1,0 +1,342 @@
+#!/usr/bin/env bash
+# Sprint 9 lab: Copperline Transit on Kubernetes (kind) with NGINX Gateway Fabric AND F5 NGINX Ingress Controller,
+# side by side. Run from anywhere; paths are relative to this script. ./lab.sh help for the commands.
+set -uo pipefail
+LAB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CLUSTER=s9
+CTX=kind-s9
+# The lab's own kubeconfig, whatever the shell's HOME or KUBECONFIG says (helpers.sh exports the same path).
+export KUBECONFIG="$LAB/.kube/config"
+NODE_IMAGE="kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
+GWAPI_VERSION=v1.7.0
+GWAPI_CRDS="https://github.com/kubernetes-sigs/gateway-api/releases/download/$GWAPI_VERSION/standard-install.yaml"
+NGF_CHART=oci://ghcr.io/nginx/charts/nginx-gateway-fabric
+NGF_VERSION=2.9.2
+NIC_CHART=oci://ghcr.io/nginx/charts/nginx-ingress
+NIC_CHART_VERSION=2.9.0
+INF_CRDS="https://github.com/nginx/nginx-gateway-fabric/config/crd/inference-extension/?ref=v$NGF_VERSION"
+ROUTER_CHART=oci://ghcr.io/llm-d/charts/llm-d-router-gateway
+ROUTER_VERSION=v0.11.0
+K="kubectl --context $CTX"
+
+say()  { printf '\033[1m==> %s\033[0m\n' "$*"; }
+ok()   { printf '  \033[32mOK\033[0m   %s\n' "$*"; }
+bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$*"; }
+die()  { printf '\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
+
+need_tools() {
+  local missing=""
+  for t in kind kubectl helm docker openssl curl jq; do command -v $t >/dev/null || missing="$missing $t"; done
+  [ -z "$missing" ] || die "Missing:$missing. kind, kubectl and helm come from the README's one-time setup (step 5)."
+}
+cluster_exists() { kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; }
+need_cluster() { cluster_exists || die "The cluster '$CLUSTER' isn't running. Start it with: ./lab.sh up"; }
+ngf_ctl_pod() { $K -n nginx-gateway get pod -l app.kubernetes.io/name=nginx-gateway-fabric -o name 2>/dev/null | head -1; }
+nic_pod() { $K -n nginx-ingress get pod -l app.kubernetes.io/name=nginx-ingress -o name 2>/dev/null | head -1; }
+# The data plane pod of a Gateway (default: edge/copperline)
+gw_pod() {
+  local ns=${1:-edge} gw=${2:-copperline}
+  $K -n "$ns" get pod -l "gateway.networking.k8s.io/gateway-name=$gw" \
+     -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' 2>/dev/null | head -1
+}
+
+# kind runs every node's kubelet in the host's kernel; two clusters (s8 and s9) need more inotify instances than
+# Ubuntu's default 128, or the second cluster fails to start ("too many open files"). Raised until the next reboot.
+inotify() {
+  local inst watches
+  inst=$(sysctl -n fs.inotify.max_user_instances 2>/dev/null || echo 0)
+  watches=$(sysctl -n fs.inotify.max_user_watches 2>/dev/null || echo 0)
+  if [ "$inst" -lt 512 ] || [ "$watches" -lt 524288 ]; then
+    sysctl -qw fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288 \
+      && ok "raised fs.inotify.max_user_instances to 512 and max_user_watches to 524288 (until reboot; kind's documented fix)" \
+      || bad "couldn't raise the inotify limits (run as root); a second kind cluster may fail to start"
+  fi
+}
+
+pki() {
+  mkdir -p "$LAB/certs" && chmod 700 "$LAB/certs"
+  cd "$LAB/certs" || exit 1
+  if [ ! -s ca.key ]; then
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+      -subj "/O=Copperline Transit/CN=Copperline Lab CA" -keyout ca.key -out ca.crt 2>/dev/null
+  fi
+  # copperline: the security team's certificate for the shared edge; fares: the fares team's own
+  for c in "copperline:transit.copperline.test:DNS:transit.copperline.test,DNS:*.copperline.test" \
+           "fares:fares.copperline.test:DNS:fares.copperline.test"; do
+    IFS=: read -r name cn san <<<"$c"
+    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/O=Copperline Transit/CN=$cn" \
+      -keyout "$name.key" -out "$name.csr" 2>/dev/null
+    openssl x509 -req -in "$name.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days 90 -out "$name.crt" \
+      -extfile <(printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\n' "$san") 2>/dev/null
+    rm -f "$name.csr"
+  done
+  chmod 600 ./*.key
+  ok "lab/certs: ca.crt (Copperline Lab CA), copperline.crt/.key (transit + *.copperline.test), fares.crt/.key (fares.copperline.test)"
+  cd - >/dev/null
+}
+
+secrets() {
+  mkdir -p "$LAB/secrets" && chmod 700 "$LAB/secrets"
+  [ -s "$LAB/secrets/htpasswd" ] || printf 'dispatcher:%s\n' "$(openssl passwd -apr1 radio-check)" > "$LAB/secrets/htpasswd"
+  [ -s "$LAB/secrets/jwt.key" ] || openssl rand -hex 32 > "$LAB/secrets/jwt.key"
+  chmod 600 "$LAB/secrets/"*
+}
+
+apply_apps() {
+  for ns in transit fares; do
+    $K create namespace $ns --dry-run=client -o yaml | $K apply -f - >/dev/null
+    $K -n $ns create configmap app-code --from-file=app.py="$LAB/app.py" --dry-run=client -o yaml | $K apply -f - >/dev/null
+  done
+  $K -n transit create configmap tracker-code --from-file="$LAB/tracker/tracker.py" --from-file="$LAB/tracker/tracker.proto" \
+    --dry-run=client -o yaml | $K apply -f - >/dev/null
+  $K apply -f "$LAB/k8s/transit.yaml" -f "$LAB/k8s/fares.yaml" -f "$LAB/k8s/tracker.yaml" >/dev/null || die "Applying the base manifests failed."
+  # The security team's namespace and certificate for the shared edge (the sprint lab must use it from there)
+  $K create namespace certs --dry-run=client -o yaml | $K apply -f - >/dev/null
+  $K -n certs create secret tls copperline-tls --cert="$LAB/certs/copperline.crt" --key="$LAB/certs/copperline.key" \
+    --dry-run=client -o yaml | $K apply -f - >/dev/null
+  # The platform team's namespace, where the shared Gateway lives
+  $K create namespace edge --dry-run=client -o yaml | $K apply -f - >/dev/null
+}
+
+wait_apps() {
+  $K -n transit rollout status deploy --timeout=240s >/dev/null 2>&1
+  $K -n fares rollout status deploy --timeout=180s >/dev/null 2>&1
+  $K -n transit wait --for=condition=Ready pod/client --timeout=120s >/dev/null 2>&1
+}
+
+crds() {
+  say "Gateway API $GWAPI_VERSION CRDs (standard channel)"
+  $K apply --server-side -f "$GWAPI_CRDS" >/dev/null || die "Installing the Gateway API CRDs failed."
+  ok "$($K get crd -o name | grep -c gateway.networking.k8s.io) Gateway API CRDs"
+}
+
+ngf_install() {
+  $K get crd gateways.gateway.networking.k8s.io >/dev/null 2>&1 || crds
+  say "Installing NGINX Gateway Fabric $NGF_VERSION into namespace nginx-gateway"
+  helm --kube-context $CTX upgrade --install ngf $NGF_CHART --version $NGF_VERSION \
+    --namespace nginx-gateway --create-namespace -f "$LAB/ngf-values.yaml" "$@" --wait --timeout 5m >/dev/null \
+    || die "helm install failed (see: helm --kube-context $CTX -n nginx-gateway status ngf)"
+  ok "release ngf: $($K -n nginx-gateway get deploy -o jsonpath='{.items[0].spec.template.spec.containers[0].image}')"
+}
+
+nic_install() {
+  say "Installing F5 NGINX Ingress Controller 5.8.0 (chart $NIC_CHART_VERSION) into namespace nginx-ingress"
+  helm --kube-context $CTX upgrade --install nic $NIC_CHART --version $NIC_CHART_VERSION \
+    --namespace nginx-ingress --create-namespace -f "$LAB/nic-values.yaml" --wait --timeout 5m >/dev/null \
+    || die "helm install failed (see: helm --kube-context $CTX -n nginx-ingress status nic)"
+  ok "release nic: $($K -n nginx-ingress get deploy -o jsonpath='{.items[0].spec.template.spec.containers[0].image}')"
+}
+
+up() {
+  need_tools
+  if cluster_exists; then
+    say "Cluster '$CLUSTER' is already running"
+  else
+    say "Creating the kind cluster '$CLUSTER' (1 control plane + 2 workers, about a minute)"
+    inotify
+    mkdir -p "$LAB/.kube"
+    kind create cluster --config "$LAB/kind.yaml" --image "$NODE_IMAGE" --wait 120s || die "kind create cluster failed."
+  fi
+  $K wait --for=condition=Ready node --all --timeout=180s >/dev/null 2>&1
+  mkdir -p "$LAB/work"
+  say "Lab PKI and secrets"
+  [ -s "$LAB/certs/copperline.crt" ] && ok "lab/certs already present (./lab.sh pki makes new ones)" || pki
+  secrets
+  say "Copperline applications (namespaces transit, fares; certs and edge for the shared edge)"
+  apply_apps
+  wait_apps
+  helm --kube-context $CTX -n nginx-ingress status nic >/dev/null 2>&1 && say "NGINX Ingress Controller is already installed" || nic_install
+  if [ "${1:-}" = "--no-ngf" ]; then
+    say "Skipping Gateway API and NGINX Gateway Fabric (--no-ngf): Day 1 installs them by hand"
+  elif helm --kube-context $CTX -n nginx-gateway status ngf >/dev/null 2>&1; then
+    say "NGINX Gateway Fabric is already installed"
+  else
+    ngf_install
+  fi
+  check
+}
+
+check() {
+  need_cluster
+  local fails=0
+  say "Checking the lab"
+  local nr; nr=$($K get nodes --no-headers 2>/dev/null | grep -c ' Ready')
+  [ "$nr" = 3 ] && ok "3 nodes Ready" || { bad "nodes Ready: $nr of 3"; fails=1; }
+  for d in transit/web-v1 transit/arrivals-v1 transit/arrivals-v2 transit/dispatch-v1 transit/tracker-v1 transit/tracker-v2 fares/fares-v1; do
+    local r; r=$($K -n ${d%/*} get deploy ${d#*/} -o jsonpath='{.status.readyReplicas}/{.spec.replicas}' 2>/dev/null)
+    [ -n "$r" ] && [ "${r%/*}" = "${r#*/}" ] && ok "deployment $d $r ready" || { bad "deployment $d: ${r:-missing} ready"; fails=1; }
+  done
+  local ips unreach
+  local live='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.status.podIP}} {{end}}{{end}}'
+  ips=$($K get pods -n transit -l 'app in (web,arrivals,dispatch)' -o go-template="$live" 2>/dev/null)
+  ips="$ips $($K get pods -n fares -l app=fares -o go-template="$live" 2>/dev/null)"
+  unreach=$($K -n transit exec client -- sh -c "for ip in $ips; do curl -s -m 2 -o /dev/null http://\$ip:8080/healthz || echo \$ip; done" 2>/dev/null | tr '\n' ' ')
+  if [ -z "${ips// /}" ]; then bad "no app pods found to probe"; fails=1
+  elif [ -z "$unreach" ]; then ok "every app pod answers from the client pod (pod network across nodes)"
+  else bad "pods unreachable from the client pod: $unreach(after a host or Docker restart: ./lab.sh down && ./lab.sh up)"; fails=1; fi
+  $K -n certs get secret copperline-tls >/dev/null 2>&1 && ok "Secret certs/copperline-tls (the security team's certificate)" || { bad "Secret certs/copperline-tls missing"; fails=1; }
+  if [ -n "$(nic_pod)" ]; then
+    local c; c=$(curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:8103/)
+    [ "$c" = 404 ] && ok "NGINX Ingress Controller: http://127.0.0.1:8103/ answers 404 (its default server)" || { bad "http://127.0.0.1:8103/ answered '$c', expected 404"; fails=1; }
+  else
+    bad "NGINX Ingress Controller not installed (./lab.sh nic)"; fails=1
+  fi
+  if [ -n "$(ngf_ctl_pod)" ]; then
+    $K -n nginx-gateway wait --for=condition=Ready "$(ngf_ctl_pod)" --timeout=60s >/dev/null 2>&1 \
+      && ok "NGINX Gateway Fabric control plane Ready; GatewayClass nginx Accepted=$($K get gatewayclass nginx -o jsonpath='{.status.conditions[?(@.type=="Accepted")].status}' 2>/dev/null)" \
+      || { bad "NGINX Gateway Fabric control plane not Ready"; fails=1; }
+    local gws; gws=$($K get gateway -A --no-headers 2>/dev/null | awk '{print $1"/"$2}' | tr '\n' ' ')
+    [ -n "$gws" ] && echo "  --   Gateways: $gws" || echo "  --   No Gateways yet"
+  else
+    echo "  --   NGINX Gateway Fabric not installed (Day 1 installs it; or ./lab.sh ngf)"
+  fi
+  [ $fails = 0 ] && say "Lab ready" || { say "Lab NOT ready"; return 1; }
+}
+
+reset() {
+  need_cluster
+  say "Removing your Gateways, routes, ListenerSets, ReferenceGrants and NGINX Gateway Fabric policies/filters"
+  local gwkinds="httproute,grpcroute,tlsroute,tcproute,udproute,listenerset,referencegrant"
+  local ngfkinds="clientsettingspolicy,proxysettingspolicy,upstreamsettingspolicy,ratelimitpolicy,accesspolicy,authenticationfilter,snippetsfilter,snippetspolicy,observabilitypolicy"
+  $K get crd gateways.gateway.networking.k8s.io >/dev/null 2>&1 && {
+    $K delete $gwkinds --all -A --wait=false >/dev/null 2>&1
+    $K delete gateway --all -A --wait=true >/dev/null 2>&1
+  }
+  $K get crd ratelimitpolicies.gateway.nginx.org >/dev/null 2>&1 && $K delete $ngfkinds --all -A --wait=false >/dev/null 2>&1
+  say "Removing your Ingresses, VirtualServers, VirtualServerRoutes and Policies (NGINX Ingress Controller)"
+  for ns in transit fares edge assist; do
+    $K -n $ns delete ingress,virtualserver,virtualserverroute,policy --all --wait=false >/dev/null 2>&1
+  done
+  say "Removing Secrets in transit and fares, and namespaces the labs create"
+  for ns in transit fares; do $K -n $ns delete secret --all >/dev/null 2>&1; done
+  $K delete namespace intruder --wait=false >/dev/null 2>&1
+  for ns in transit fares assist; do $K label namespace $ns copperline.test/edge- copperline.test/listeners- >/dev/null 2>&1; done
+  say "Restoring the applications to lab/k8s (deployments recreated)"
+  $K -n transit delete deploy --all --wait=true >/dev/null 2>&1
+  $K -n fares delete deploy --all --wait=true >/dev/null 2>&1
+  apply_apps
+  wait_apps
+  helm --kube-context $CTX -n nginx-ingress status nic >/dev/null 2>&1 && {
+    say "Restoring NGINX Ingress Controller's settings to lab/nic-values.yaml"
+    helm --kube-context $CTX upgrade nic $NIC_CHART --version $NIC_CHART_VERSION -n nginx-ingress -f "$LAB/nic-values.yaml" --wait >/dev/null \
+      && ok "release nic reset" || bad "helm upgrade nic failed"
+  }
+  helm --kube-context $CTX -n nginx-gateway status ngf >/dev/null 2>&1 && {
+    say "Restoring NGINX Gateway Fabric's settings to lab/ngf-values.yaml"
+    helm --kube-context $CTX upgrade ngf $NGF_CHART --version $NGF_VERSION -n nginx-gateway -f "$LAB/ngf-values.yaml" --wait >/dev/null \
+      && ok "release ngf reset (snippets off, Inference Extension off)" || bad "helm upgrade ngf failed"
+  }
+  check
+}
+
+# conf [FILE|-T] [NS/GATEWAY]: the data plane's generated config for a Gateway (default edge/copperline)
+conf() {
+  need_cluster
+  local what=${1:-} gw=${2:-edge/copperline} p
+  p=$(gw_pod "${gw%/*}" "${gw#*/}"); [ -n "$p" ] || die "No running NGINX pod for Gateway $gw."
+  case "$what" in
+    "")  $K -n "${gw%/*}" exec "$p" -c nginx -- sh -c 'cd /etc/nginx && ls conf.d includes stream-conf.d secrets' ;;
+    -T)  $K -n "${gw%/*}" exec "$p" -c nginx -- nginx -T 2>/dev/null ;;
+    */*) $K -n "${gw%/*}" exec "$p" -c nginx -- cat "/etc/nginx/$what" ;;
+    *)   $K -n "${gw%/*}" exec "$p" -c nginx -- cat "/etc/nginx/conf.d/$what" ;;
+  esac
+}
+
+# iconf [FILE|-T]: NGINX Ingress Controller's generated config
+iconf() {
+  need_cluster
+  local p; p=$(nic_pod); [ -n "$p" ] || die "NGINX Ingress Controller isn't installed."
+  case "${1:-}" in
+    "") $K -n nginx-ingress exec $p -- ls /etc/nginx/conf.d ;;
+    -T) $K -n nginx-ingress exec $p -- nginx -T 2>/dev/null ;;
+    *)  $K -n nginx-ingress exec $p -- cat "/etc/nginx/conf.d/$1" ;;
+  esac
+}
+
+# reloads: configuration applies on both controllers. NGF has no reload counter: count the agent's
+# "Config apply successful" lines in the current data plane pod's log (each one is a reload).
+reloads() {
+  need_cluster
+  local p n
+  p=$(gw_pod edge copperline)
+  if [ -n "$p" ]; then
+    n=$($K -n edge logs "$p" -c nginx 2>/dev/null | grep -c 'Config apply successful')
+    echo "NGINX Gateway Fabric (edge/copperline, pod $p): $n config applies (reloads) since the pod started"
+  else
+    echo "NGINX Gateway Fabric: no running data plane pod for edge/copperline"
+  fi
+  p=$(nic_pod)
+  [ -n "$p" ] && $K get --raw "/api/v1/namespaces/nginx-ingress/pods/${p#pod/}:9113/proxy/metrics" 2>/dev/null \
+    | grep -E '^nginx_ingress_controller_nginx_reloads_total' | sed -E 's/\{class="[^"]*",?/{/; s/^nginx_ingress_controller_nginx_reloads_total/NGINX Ingress Controller: reloads_total/'
+}
+
+logs() {
+  need_cluster
+  case "${1:-gw}" in
+    gw|dp) local p; p=$(gw_pod "${3:-edge}" "${4:-copperline}"); $K -n "${3:-edge}" logs "$p" -c nginx --tail="${2:-50}" ;;
+    ngf|cp) $K -n nginx-gateway logs "$(ngf_ctl_pod)" --tail="${2:-50}" ;;
+    nic) $K -n nginx-ingress logs "$(nic_pod)" --tail="${2:-50}" ;;
+    *) die "usage: ./lab.sh logs gw|ngf|nic [N]" ;;
+  esac
+}
+
+# Side quest, Part 2: the Gateway API Inference Extension ("Ask Copperline")
+assist() {
+  need_cluster
+  case "${1:-}" in
+    up)
+      say "Inference Extension CRDs (InferencePool), from NGINX Gateway Fabric v$NGF_VERSION"
+      $K kustomize "$INF_CRDS" | $K apply --server-side -f - >/dev/null || die "Installing the Inference Extension CRDs failed."
+      ok "$($K get crd -o name | grep -c inference.networking) Inference Extension CRDs"
+      say "Turning on Gateway Fabric's Inference Extension support (helm upgrade, keeps your other settings)"
+      helm --kube-context $CTX upgrade ngf $NGF_CHART --version $NGF_VERSION -n nginx-gateway --reuse-values \
+        --set nginxGateway.gwAPIInferenceExtension.enable=true --wait >/dev/null || die "helm upgrade ngf failed."
+      ok "nginxGateway.gwAPIInferenceExtension.enable=true"
+      say "Model servers (vLLM simulator, no GPU) in namespace assist"
+      $K apply -f "$LAB/assist/model-servers.yaml" >/dev/null || die "Applying lab/assist/model-servers.yaml failed."
+      $K -n assist rollout status deploy assist-sim --timeout=180s >/dev/null 2>&1 && ok "3 model server pods ready" || bad "model servers not ready"
+      ;;
+    down)
+      helm --kube-context $CTX -n assist uninstall assist >/dev/null 2>&1
+      $K delete namespace assist --wait=false >/dev/null 2>&1
+      helm --kube-context $CTX upgrade ngf $NGF_CHART --version $NGF_VERSION -n nginx-gateway --reuse-values \
+        --set nginxGateway.gwAPIInferenceExtension.enable=false --wait >/dev/null
+      ok "namespace assist removed; Inference Extension support off (the CRDs stay)"
+      ;;
+    *) die "usage: ./lab.sh assist up|down" ;;
+  esac
+}
+
+case "${1:-help}" in
+  up)      shift; up "$@" ;;
+  check)   check ;;
+  crds)    need_cluster; crds ;;
+  ngf)     need_cluster; shift; ngf_install "$@" ;;
+  nic)     need_cluster; nic_install ;;
+  reset)   reset ;;
+  conf)    shift; conf "$@" ;;
+  iconf)   shift; iconf "$@" ;;
+  reloads) reloads ;;
+  logs)    shift; logs "$@" ;;
+  pki)     pki ;;
+  assist)  shift; assist "$@" ;;
+  kubeconfig) echo "$KUBECONFIG" ;;
+  down)    kind delete cluster --name $CLUSTER ;;
+  help|*)
+    cat <<'EOF'
+./lab.sh up [--no-ngf]   create the cluster (if needed), lab certs, the apps, NGINX Ingress Controller and
+                         NGINX Gateway Fabric (Day 1: --no-ngf, you install Gateway Fabric by hand)
+./lab.sh check           is everything ready?
+./lab.sh crds | ngf | nic   install the Gateway API CRDs / Gateway Fabric / NGINX Ingress Controller (or re-apply its values)
+./lab.sh reset           remove your Gateways, routes, policies, Ingresses, VirtualServers and secrets; restore apps and both controllers
+./lab.sh conf [FILE|DIR/FILE|-T] [NS/GATEWAY]   Gateway Fabric's NGINX config for a Gateway (default edge/copperline)
+./lab.sh iconf [FILE|-T] NGINX Ingress Controller's generated config
+./lab.sh reloads         config applies (reloads) on both controllers
+./lab.sh logs gw|ngf|nic [N]   data plane (NGINX + agent), Gateway Fabric control plane, or NGINX Ingress Controller
+./lab.sh pki             new lab certificates (same CA)
+./lab.sh assist up|down  side quest Part 2: Inference Extension CRDs, Gateway Fabric support, model servers
+./lab.sh kubeconfig      print the lab's kubeconfig path
+./lab.sh down            delete the cluster (everything in it)
+EOF
+    ;;
+esac

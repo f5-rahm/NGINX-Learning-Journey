@@ -1,0 +1,4 @@
+# Requirements 7 and 9 use a SnippetsFilter, which Gateway Fabric only accepts when snippets are enabled.
+nginxGateway:
+  snippets:
+    enable: true

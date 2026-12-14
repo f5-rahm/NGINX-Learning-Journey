@@ -1,0 +1,50 @@
+# The platform team's shared Gateway (namespace edge). Requirements 1, 3, 11, 12.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: copperline
+  namespace: edge
+spec:
+  gatewayClassName: nginx
+  allowedListeners:                      # 11: teams may bring their own listeners (ListenerSets)... only fares
+    namespaces:
+      from: Selector
+      selector:
+        matchExpressions:
+        - {key: kubernetes.io/metadata.name, operator: In, values: [fares]}
+  listeners:
+  - name: http
+    port: 80
+    protocol: HTTP
+    hostname: "*.copperline.test"
+    allowedRoutes:                       # 3: only transit (the redirect) attaches here
+      namespaces:
+        from: Selector
+        selector:
+          matchExpressions:
+          - {key: kubernetes.io/metadata.name, operator: In, values: [transit]}
+  - name: https
+    port: 443
+    protocol: HTTPS
+    hostname: "*.copperline.test"
+    tls:
+      mode: Terminate
+      certificateRefs:                   # 1: the security team's Secret, read in place (see referencegrant.yaml)
+      - {kind: Secret, name: copperline-tls, namespace: certs}
+    allowedRoutes:                       # 3: transit and fares, nobody else
+      namespaces:
+        from: Selector
+        selector:
+          matchExpressions:
+          - {key: kubernetes.io/metadata.name, operator: In, values: [transit, fares]}
+---
+# 12: 1 MB request bodies everywhere on this Gateway (fares raises its own route, see fares.yaml)
+apiVersion: gateway.nginx.org/v1alpha1
+kind: ClientSettingsPolicy
+metadata:
+  name: body-limit
+  namespace: edge
+spec:
+  targetRef: {group: gateway.networking.k8s.io, kind: Gateway, name: copperline}
+  body:
+    maxSize: 1m

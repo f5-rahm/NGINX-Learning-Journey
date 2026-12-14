@@ -1,0 +1,75 @@
+# The fares team's objects (namespace fares). Requirements 3, 4, 11, 12.
+# 3: /fares on the shared host, attached to the shared Gateway's HTTPS listener
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: fares
+  namespace: fares
+spec:
+  parentRefs:
+  - {name: copperline, namespace: edge, sectionName: https}
+  hostnames: ["transit.copperline.test"]
+  rules:
+  - matches:
+    - path: {type: PathPrefix, value: /fares}
+    backendRefs:
+    - {name: fares, port: 80}
+---
+# 4: 5 r/s per client, burst 10 served at once, 429 beyond
+apiVersion: gateway.nginx.org/v1alpha1
+kind: RateLimitPolicy
+metadata:
+  name: fares-limit
+  namespace: fares
+spec:
+  targetRefs:
+  - {group: gateway.networking.k8s.io, kind: HTTPRoute, name: fares}
+  rateLimit:
+    rejectCode: 429
+    local:
+      rules:
+      - {key: "$binary_remote_addr", rate: "5r/s", burst: 10, noDelay: true}
+---
+# 12: fares accepts uploads up to 5 MB (overrides the Gateway's 1 MB for this route)
+apiVersion: gateway.nginx.org/v1alpha1
+kind: ClientSettingsPolicy
+metadata:
+  name: fares-uploads
+  namespace: fares
+spec:
+  targetRef: {group: gateway.networking.k8s.io, kind: HTTPRoute, name: fares}
+  body:
+    maxSize: 5m
+---
+# 11: the fares team's own HTTPS listener and certificate, on the shared Gateway, from their namespace
+apiVersion: gateway.networking.k8s.io/v1
+kind: ListenerSet
+metadata:
+  name: fares
+  namespace: fares
+spec:
+  parentRef: {group: gateway.networking.k8s.io, kind: Gateway, name: copperline, namespace: edge}
+  listeners:
+  - name: fares-https
+    port: 443
+    protocol: HTTPS
+    hostname: fares.copperline.test
+    tls:
+      mode: Terminate
+      certificateRefs:
+      - {kind: Secret, name: fares-tls}  # in namespace fares (apply.sh creates it from lab/certs/fares.*)
+    allowedRoutes:
+      namespaces: {from: Same}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: fares-site
+  namespace: fares
+spec:
+  parentRefs:
+  - {group: gateway.networking.k8s.io, kind: ListenerSet, name: fares}
+  hostnames: ["fares.copperline.test"]
+  rules:
+  - backendRefs:
+    - {name: fares, port: 80}

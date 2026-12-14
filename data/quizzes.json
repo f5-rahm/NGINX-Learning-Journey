@@ -8258,6 +8258,1020 @@
           ]
         }
       ]
+    },
+    {
+      "sprint": 9,
+      "title": "Gateway API and NGINX Gateway Fabric",
+      "days": [
+        {
+          "day": 1,
+          "title": "Gateway API and NGINX Gateway Fabric, Next to the Controller You Know",
+          "questions": [
+            {
+              "id": "s9d1q01",
+              "type": "scenario",
+              "category": "Roles",
+              "question": "In Gateway API, who decides whether an HTTPRoute from namespace `transit` may attach to the Gateway in `edge`?",
+              "options": {
+                "A": "The route's owner, through `parentRefs` alone",
+                "B": "The Gateway's owner, through the listener's `allowedRoutes`",
+                "C": "The GatewayClass, through its `controllerName`",
+                "D": "Kubernetes RBAC on the `edge` namespace, nothing else"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.2 and Activity 3.4: a route asks to attach; the listener's allowedRoutes decides."
+            },
+            {
+              "id": "s9d1q02",
+              "type": "scenario",
+              "category": "Defaults",
+              "question": "A route in `transit` attaches to a Gateway in `edge` whose listener has no `allowedRoutes`. What happens?",
+              "options": {
+                "A": "It's accepted: the default is `from: All`",
+                "B": "It's accepted on HTTP listeners and rejected on HTTPS ones",
+                "C": "It's rejected with `NotAllowedByListeners`: the default is `from: Same`",
+                "D": "It's accepted once the GatewayClass is `Accepted`"
+              },
+              "answer": "C",
+              "explanation": "Activity 3.4: 404 and Accepted=False NotAllowedByListeners until the listener allowed other namespaces."
+            },
+            {
+              "id": "s9d1q03",
+              "type": "scenario",
+              "category": "CRDs",
+              "question": "Why are Gateway API's CRDs installed separately from NGF, while NIC's chart installs NIC's CRDs?",
+              "options": {
+                "A": "NGF's chart is too small to hold them",
+                "B": "They need cluster-admin, which Helm never has",
+                "C": "They change with every NGF patch release",
+                "D": "They're shared by every Gateway API implementation in the cluster, so there's one version per cluster"
+              },
+              "answer": "D",
+              "explanation": "Concept 1.3 and Activity 3.1: one shared set of types; each implementation reports SupportedVersion."
+            },
+            {
+              "id": "s9d1q04",
+              "type": "scenario",
+              "category": "Programmed",
+              "question": "Your pipeline waits for the new Gateway's `Programmed=True`, then runs smoke tests, which fail with connection errors. Why?",
+              "options": {
+                "A": "`Programmed` is set only after the first request succeeds",
+                "B": "The smoke tests must wait for the GatewayClass instead",
+                "C": "NodePorts are only opened an hour after creation",
+                "D": "`Programmed` means NGF produced and sent the configuration; the data plane pod can still be starting"
+              },
+              "answer": "D",
+              "explanation": "Activity 3.3: Programmed=True at 0 s while the pod was Init; ready about 25 s later. Wait for the data plane rollout too."
+            },
+            {
+              "id": "s9d1q05",
+              "type": "scenario",
+              "category": "Secrets",
+              "question": "What does NGF's split change about access to TLS private keys compared with NIC?",
+              "options": {
+                "A": "The internet-facing NGINX pod's service account can't read Secrets; the control plane reads them and pushes only what a Gateway needs",
+                "B": "Keys never reach the NGINX pod; the control plane terminates TLS",
+                "C": "NIC's pod can't read Secrets either; both use the same model",
+                "D": "NGF stores keys in a ConfigMap, which is safer"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.3: copperline-nginx can't get/list Secrets; NGF's control plane and NIC's pod can, cluster-wide."
+            },
+            {
+              "id": "s9d1q06",
+              "type": "scenario",
+              "category": "Outage",
+              "question": "NGF's control plane is down. The Gateway's only data plane pod is deleted and recreated. What happens to traffic?",
+              "options": {
+                "A": "Nothing is served until the control plane is back and the new pod gets its configuration",
+                "B": "The new pod serves its last configuration from a persistent volume",
+                "C": "Kubernetes routes traffic to NIC automatically",
+                "D": "The new pod serves a default page with 503 for every host"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.7: the new pod stayed 0/1 with nothing listening; ready about 35–50 s after the control plane returned."
+            },
+            {
+              "id": "s9d1q07",
+              "type": "scenario",
+              "category": "Listeners",
+              "question": "Why does adding a listener on a new port to a Gateway replace NGF's data plane pod?",
+              "options": {
+                "A": "NGINX can't listen on a new port without a full restart of the cluster",
+                "B": "The new port changes the pod's container ports, so the Deployment's pod template changes and it rolls out",
+                "C": "NGF always restarts the data plane on any Gateway change",
+                "D": "The agent reconnects on a new port"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.7: the pod was replaced and 1 of 60 requests failed with one replica. A new hostname on an existing port doesn't do this."
+            },
+            {
+              "id": "s9d1q08",
+              "type": "scenario",
+              "category": "Unsupported",
+              "question": "An HTTPRoute uses a standard field that NGF doesn't implement. How does NGF behave?",
+              "options": {
+                "A": "It rejects the whole route with `Accepted=False`",
+                "B": "It accepts the route, ignores the field, and reports `UnsupportedField` in the route's status",
+                "C": "It silently ignores the field, with no status",
+                "D": "It applies the field as an NGINX snippet"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.3; seen on Day 3 with timeouts and retry."
+            },
+            {
+              "id": "s9d1q09",
+              "type": "config",
+              "category": "PathPrefix",
+              "question": "An HTTPRoute rule has `PathPrefix /arrivals` → arrivals, and a catch-all → web. Where does NGF send `/arrivalsboard`?",
+              "options": {
+                "A": "To arrivals: NGINX prefix matching is by character",
+                "B": "To neither: it answers 404",
+                "C": "To web: Gateway API prefixes match whole path elements",
+                "D": "To arrivals, but only for GET requests"
+              },
+              "answer": "C",
+              "explanation": "Activity 3.4: NGF writes `location /arrivals/` and `location = /arrivals`. NIC's `location \"/arrivals\"` sends it to arrivals."
+            },
+            {
+              "id": "s9d1q10",
+              "type": "config",
+              "category": "Generated config",
+              "question": "What does NGF generate for one `PathPrefix /arrivals` match?",
+              "options": {
+                "A": "`location /arrivals/` and `location = /arrivals`",
+                "B": "`location \"/arrivals\"`",
+                "C": "`location ~ ^/arrivals`",
+                "D": "`location ^~ /arrivals`"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.5."
+            },
+            {
+              "id": "s9d1q11",
+              "type": "config",
+              "category": "Files",
+              "question": "Where does NGF put the configuration for every route on one Gateway?",
+              "options": {
+                "A": "One file per HTTPRoute in `conf.d/`",
+                "B": "In the control plane pod's `/etc/nginx`",
+                "C": "In a ConfigMap per namespace",
+                "D": "In one `conf.d/http.conf` in that Gateway's data plane pod"
+              },
+              "answer": "D",
+              "explanation": "Activity 3.5; NIC writes one file per Ingress or VirtualServer."
+            },
+            {
+              "id": "s9d1q12",
+              "type": "config",
+              "category": "Host header",
+              "question": "A client sends `Host: transit.copperline.test:8101`. Which Host does the app receive behind NGF and behind NIC?",
+              "options": {
+                "A": "Both send `transit.copperline.test`",
+                "B": "Both send `transit.copperline.test:8101`",
+                "C": "NGF: the Service name; NIC: the pod IP",
+                "D": "NGF: `transit.copperline.test:8101`; NIC: `transit.copperline.test`"
+              },
+              "answer": "D",
+              "explanation": "Activity 3.5: NGF forwards `$http_host`, NIC `$host`."
+            },
+            {
+              "id": "s9d1q13",
+              "type": "config",
+              "category": "Server header",
+              "question": "Without any settings, what `Server` header do NGF and NIC send?",
+              "options": {
+                "A": "NGF: `nginx`; NIC: `nginx/` plus the version",
+                "B": "Both: `nginx` without a version",
+                "C": "Both: `nginx/` plus the version",
+                "D": "NGF: no Server header at all"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.5: NGF writes server_tokens off; NIC leaves it on."
+            },
+            {
+              "id": "s9d1q14",
+              "type": "config",
+              "category": "NginxProxy",
+              "question": "Where do the Helm chart's `nginx:` values (Service type, NodePorts, node placement) end up?",
+              "options": {
+                "A": "In NIC's ConfigMap",
+                "B": "In an NginxProxy resource that the GatewayClass references through `parametersRef`",
+                "C": "In each Gateway's `spec.listeners`",
+                "D": "In the control plane Deployment's environment"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.2: NginxProxy ngf-proxy-config."
+            },
+            {
+              "id": "s9d1q15",
+              "type": "diagnose",
+              "category": "Missing backend",
+              "question": "An HTTPRoute rule points at a Service that doesn't exist. What do NGF and NIC (an Ingress) show?",
+              "options": {
+                "A": "Both: `Accepted=False` and 404",
+                "B": "NGF: `ResolvedRefs=False` and `500` for that rule; NIC: a `Normal` event and `502`",
+                "C": "NGF: 502 and no status; NIC: a Warning event and 500",
+                "D": "Both refuse the object on apply"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.6."
+            },
+            {
+              "id": "s9d1q16",
+              "type": "diagnose",
+              "category": "Cross-namespace",
+              "question": "A route rule's backend is `fares/fares`, from namespace `transit`. Status says `ResolvedRefs=False RefNotPermitted`. What's missing?",
+              "options": {
+                "A": "A ReferenceGrant in `fares` allowing HTTPRoutes from `transit` to use that Service",
+                "B": "A ReferenceGrant in `transit` pointing at `fares`",
+                "C": "`allowedRoutes: All` on the listener",
+                "D": "An RBAC RoleBinding for the route's owner"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.6; fixed on Day 2 Activity 3.6."
+            },
+            {
+              "id": "s9d1q17",
+              "type": "diagnose",
+              "category": "Hostname",
+              "question": "A route for `transit.example.test` attaches to a listener for `*.copperline.test`. What does its status say?",
+              "options": {
+                "A": "`Accepted=True` with no traffic",
+                "B": "`ResolvedRefs=False BackendNotFound`",
+                "C": "`Accepted=False NoMatchingListenerHostname`",
+                "D": "`Programmed=False Invalid`"
+              },
+              "answer": "C",
+              "explanation": "Activity 3.6."
+            },
+            {
+              "id": "s9d1q18",
+              "type": "recall",
+              "category": "Reloads",
+              "question": "How do you count NGF configuration reloads in this lab?",
+              "options": {
+                "A": "Read `nginx_ingress_controller_nginx_reloads_total` on the data plane",
+                "B": "Read the Gateway's `status.reloads`",
+                "C": "Run `nginx -s status` in the control plane",
+                "D": "Count the agent's `Config apply successful` lines in the data plane log: NGF has no reload metric"
+              },
+              "answer": "D",
+              "explanation": "Activity 3.7 and lab.sh reloads."
+            },
+            {
+              "id": "s9d1q19",
+              "type": "recall",
+              "category": "Install",
+              "question": "Which channel and version of the Gateway API CRDs does this sprint install for NGF 2.9.2?",
+              "options": {
+                "A": "Experimental channel, v1.7.0",
+                "B": "Standard channel, v1.0.0",
+                "C": "Standard channel, v1.7.0",
+                "D": "Whatever NGF's chart bundles"
+              },
+              "answer": "C",
+              "explanation": "Activity 3.1."
+            },
+            {
+              "id": "s9d1q20",
+              "type": "recall",
+              "category": "Agent",
+              "question": "How does NGF's control plane get configuration into a data plane pod?",
+              "options": {
+                "A": "By writing a ConfigMap the pod mounts",
+                "B": "Over SSH into the NGINX container",
+                "C": "Over gRPC (mutual TLS plus a service-account token) to the NGINX Agent, which writes the files and reloads NGINX",
+                "D": "Through the Kubernetes API's exec endpoint"
+              },
+              "answer": "C",
+              "explanation": "Concept 1.4 and Activity 3.3."
+            }
+          ]
+        },
+        {
+          "day": 2,
+          "title": "Routes, Teams and Certificates: HTTPRoute vs VirtualServer",
+          "questions": [
+            {
+              "id": "s9d2q01",
+              "type": "scenario",
+              "category": "Precedence",
+              "question": "Transit has `PathPrefix /dispatch`; the fares team, allowed on the listener, adds `PathPrefix /dispatch/console` for the same host. What happens?",
+              "options": {
+                "A": "Transit wins: the older route always wins",
+                "B": "Fares' route is rejected for overlapping another namespace",
+                "C": "Fares wins `/dispatch/console` (more specific), and both routes stay `Accepted=True`",
+                "D": "Both are rejected with a conflict condition"
+              },
+              "answer": "C",
+              "explanation": "Activity 3.4: precedence is most specific first, across namespaces; no condition reports it."
+            },
+            {
+              "id": "s9d2q02",
+              "type": "scenario",
+              "category": "Precedence",
+              "question": "Two routes from different namespaces match exactly `PathPrefix /arrivals` on the same host. Which one serves it?",
+              "options": {
+                "A": "The older route, with no condition telling the other one",
+                "B": "The route whose namespace sorts first",
+                "C": "Each gets half the requests",
+                "D": "Neither: both are rejected"
+              },
+              "answer": "A",
+              "explanation": "Concept 1.1 and Activity 3.4."
+            },
+            {
+              "id": "s9d2q03",
+              "type": "scenario",
+              "category": "NIC delegation",
+              "question": "A VirtualServerRoute delegated `/fares` adds a subroute `/dispatch/console`. What does NIC do?",
+              "options": {
+                "A": "The VirtualServer shows `Warning`, and the whole VirtualServerRoute is ignored",
+                "B": "It serves `/dispatch/console` from fares",
+                "C": "It serves only the valid `/fares` subroute",
+                "D": "It rejects the VirtualServer, removing the host"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.4: 'must start with /fares'; even /fares fell through to web."
+            },
+            {
+              "id": "s9d2q04",
+              "type": "scenario",
+              "category": "Certificates",
+              "question": "The security team keeps `copperline-tls` in namespace `certs`. What does each controller need?",
+              "options": {
+                "A": "Both can name `certs/copperline-tls` directly",
+                "B": "NGF needs a copy; NIC needs a ReferenceGrant",
+                "C": "NGF: a ReferenceGrant in `certs` for the Gateway; NIC: a copy of the Secret in each VirtualServer's namespace",
+                "D": "Both need cert-manager"
+              },
+              "answer": "C",
+              "explanation": "Activity 3.1: NIC's tls.secret must be in the VS namespace."
+            },
+            {
+              "id": "s9d2q05",
+              "type": "scenario",
+              "category": "ListenerSet",
+              "question": "What does a ListenerSet let the fares team do?",
+              "options": {
+                "A": "Create a second data plane just for fares",
+                "B": "Change the platform team's listeners",
+                "C": "Attach routes from any namespace to any listener",
+                "D": "Add their own listener (hostname, certificate) to the shared Gateway from their namespace, if the Gateway's `allowedListeners` permits it"
+              },
+              "answer": "D",
+              "explanation": "Activity 3.5."
+            },
+            {
+              "id": "s9d2q06",
+              "type": "scenario",
+              "category": "gRPC",
+              "question": "On NGF, a GRPCRoute gets a rule matching `x-canary: always`. Afterwards `grpcurl list` hangs, but `Locate` with `-proto` works. Why?",
+              "options": {
+                "A": "Reflection needs HTTP/1.1, which the header rule disables",
+                "B": "The header rule removes the reflection service from the backend",
+                "C": "Header-matched rules go through njs, which breaks client-streaming and bidirectional calls such as reflection",
+                "D": "grpcurl always sends x-canary"
+              },
+              "answer": "C",
+              "explanation": "Activity 3.7."
+            },
+            {
+              "id": "s9d2q07",
+              "type": "scenario",
+              "category": "Case",
+              "question": "Both controllers route `X-Canary: always` to v2. What does each do with `X-Canary: ALWAYS`?",
+              "options": {
+                "A": "Both match",
+                "B": "NGF: not a match (case-sensitive); NIC: a match (case-insensitive)",
+                "C": "Neither matches",
+                "D": "NGF matches; NIC doesn't"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.3."
+            },
+            {
+              "id": "s9d2q08",
+              "type": "scenario",
+              "category": "Redirect",
+              "question": "Why does the HTTP → HTTPS redirect route attach with `sectionName: http`, and the real routes with `sectionName: https`?",
+              "options": {
+                "A": "sectionName is required on every parentRef",
+                "B": "HTTPS listeners can't accept RequestRedirect filters",
+                "C": "Without that split, the redirect would also run on HTTPS (a loop), or the real routes would also serve plain HTTP",
+                "D": "It makes the redirect permanent (301)"
+              },
+              "answer": "C",
+              "explanation": "Activity 3.2."
+            },
+            {
+              "id": "s9d2q09",
+              "type": "config",
+              "category": "Cookie",
+              "question": "How do you send requests with the cookie `canary=always` to v2 in an HTTPRoute?",
+              "options": {
+                "A": "A `cookies` match with `name: canary`",
+                "B": "A `queryParams` match on `canary`",
+                "C": "An NGF CookieFilter",
+                "D": "A `headers` match on `Cookie` with `type: RegularExpression`"
+              },
+              "answer": "D",
+              "explanation": "Concept 1.1: Gateway API has no cookie match."
+            },
+            {
+              "id": "s9d2q10",
+              "type": "config",
+              "category": "Redirect port",
+              "question": "A RequestRedirect has `scheme: https` and `statusCode: 301`, nothing else. What `Location` does `http://transit.copperline.test:8101/x?y=1` get?",
+              "options": {
+                "A": "`https://transit.copperline.test:8101/x?y=1`",
+                "B": "`https://transit.copperline.test:8102/x?y=1`",
+                "C": "`https://transit.copperline.test:443/x?y=1`",
+                "D": "`https://transit.copperline.test/x?y=1`"
+              },
+              "answer": "D",
+              "explanation": "Activity 3.2: add `port: 8102` for the lab."
+            },
+            {
+              "id": "s9d2q11",
+              "type": "config",
+              "category": "OR/AND",
+              "question": "A rule has two entries under `matches`: one with a header, one with a cookie regex. When does it match?",
+              "options": {
+                "A": "Only when both match",
+                "B": "Only when the first matches",
+                "C": "When the path matches, regardless of headers",
+                "D": "When either entry matches"
+              },
+              "answer": "D",
+              "explanation": "Concept 1.1."
+            },
+            {
+              "id": "s9d2q12",
+              "type": "config",
+              "category": "ReferenceGrant",
+              "question": "Where does the ReferenceGrant that lets the Gateway in `edge` use Secret `copperline-tls` in `certs` live?",
+              "options": {
+                "A": "In `edge`, with `to` namespace `certs`",
+                "B": "In `certs`, with `from` Gateway in `edge` and `to` that Secret",
+                "C": "In `nginx-gateway`",
+                "D": "On the Gateway, in `spec.tls`"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.1: the owner of the target writes it."
+            },
+            {
+              "id": "s9d2q13",
+              "type": "config",
+              "category": "Weights",
+              "question": "What does NGF generate for `backendRefs` weights 90 and 10?",
+              "options": {
+                "A": "A `split_clients $request_id` block, the same per-request split as NIC's `splits`",
+                "B": "A sticky cookie for each client",
+                "C": "An upstream with `weight=90` and `weight=10` servers",
+                "D": "Two locations chosen by client IP"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.3."
+            },
+            {
+              "id": "s9d2q14",
+              "type": "config",
+              "category": "allowedListeners",
+              "question": "A ListenerSet in `fares` shows `Accepted=False NotAllowed`. What must change?",
+              "options": {
+                "A": "The ListenerSet needs a ReferenceGrant in `edge`",
+                "B": "The fares route must attach to the Gateway instead",
+                "C": "The listener must use a different port",
+                "D": "The Gateway needs `allowedListeners` that includes namespace `fares`"
+              },
+              "answer": "D",
+              "explanation": "Activity 3.5."
+            },
+            {
+              "id": "s9d2q15",
+              "type": "diagnose",
+              "category": "Listener TLS",
+              "question": "An HTTPS listener names a Secret in another namespace with no grant. What do clients and status see?",
+              "options": {
+                "A": "NGF serves a self-signed certificate",
+                "B": "TLS handshakes fail on that listener; it's `Programmed=False RefNotPermitted`, and the Gateway `Accepted=True ListenersNotValid`",
+                "C": "The whole Gateway stops serving, HTTP included",
+                "D": "Clients get HTTP 403"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.1: ssl_reject_handshake; curl exit 35."
+            },
+            {
+              "id": "s9d2q16",
+              "type": "diagnose",
+              "category": "OverlappingTLS",
+              "question": "A ListenerSet listener for `fares.copperline.test` reports `OverlappingTLSConfig=True`. What does it mean?",
+              "options": {
+                "A": "The fares certificate is invalid",
+                "B": "The Gateway's `*.copperline.test` listener on the same port also covers that name; SNI still picks the more specific one",
+                "C": "Two pods serve the same certificate",
+                "D": "The fares listener was rejected"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.5."
+            },
+            {
+              "id": "s9d2q17",
+              "type": "diagnose",
+              "category": "NIC gRPC",
+              "question": "A NIC VirtualServer with `type: grpc` upstreams shows `Warning: gRPC requires enabled HTTP/2`. What's the fix?",
+              "options": {
+                "A": "Enable HTTP/2: the ConfigMap key `http2` or the VirtualServer's `spec.http2`",
+                "B": "Add `appProtocol: kubernetes.io/h2c` to the Service only",
+                "C": "Switch the upstream to `type: http`",
+                "D": "Use a GRPCRoute"
+              },
+              "answer": "A",
+              "explanation": "Concept 1.5 and Activity 3.7."
+            },
+            {
+              "id": "s9d2q18",
+              "type": "recall",
+              "category": "Selector",
+              "question": "Which label lets a listener's `allowedRoutes` Selector name namespaces without labeling them yourself?",
+              "options": {
+                "A": "`kubernetes.io/metadata.name`",
+                "B": "`gateway.networking.k8s.io/namespace`",
+                "C": "`app.kubernetes.io/name`",
+                "D": "`topology.kubernetes.io/zone`"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.1."
+            },
+            {
+              "id": "s9d2q19",
+              "type": "recall",
+              "category": "GRPCRoute",
+              "question": "Which match fields does a GRPCRoute offer?",
+              "options": {
+                "A": "Only paths",
+                "B": "gRPC service and method, and headers (metadata)",
+                "C": "Cookies and query parameters",
+                "D": "Protobuf field values"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.5."
+            },
+            {
+              "id": "s9d2q20",
+              "type": "recall",
+              "category": "Filters",
+              "question": "Which standard HTTPRoute filter removes a request header before it reaches the backend?",
+              "options": {
+                "A": "`URLRewrite` with `headers`",
+                "B": "`RequestMirror`",
+                "C": "`RequestHeaderModifier` with `remove`",
+                "D": "`ResponseHeaderModifier` with `remove`"
+              },
+              "answer": "C",
+              "explanation": "Concept 1.2."
+            }
+          ]
+        },
+        {
+          "day": 3,
+          "title": "Policies, Gaps and the Sprint Lab",
+          "questions": [
+            {
+              "id": "s9d3q01",
+              "type": "scenario",
+              "category": "Inheritance",
+              "question": "ClientSettingsPolicy on the Gateway says 3m; one on the fares route says 8m. What's the limit for `/fares` and for `/`?",
+              "options": {
+                "A": "Both 3 MB: the Gateway wins",
+                "B": "Both 8 MB: the larger wins",
+                "C": "`/fares`: 11 MB (they add up)",
+                "D": "`/fares`: 8 MB; `/`: 3 MB"
+              },
+              "answer": "D",
+              "explanation": "Activity 3.1: the route's include is in its locations."
+            },
+            {
+              "id": "s9d3q02",
+              "type": "scenario",
+              "category": "Service policy",
+              "question": "An UpstreamSettingsPolicy targets Service `arrivals`. Who is affected?",
+              "options": {
+                "A": "Every route on that Gateway using the `arrivals` Service, whichever team wrote it",
+                "B": "Only the route in the same namespace as the policy",
+                "C": "Only the first route that references the Service",
+                "D": "No route until each one references the policy"
+              },
+              "answer": "A",
+              "explanation": "Concept 1.4 question."
+            },
+            {
+              "id": "s9d3q03",
+              "type": "scenario",
+              "category": "Timeouts",
+              "question": "A route uses `timeouts: {request: 5s}`. A 9-second request on NGF 2.9 gets…",
+              "options": {
+                "A": "`504` after 5 s",
+                "B": "`408` after 5 s",
+                "C": "`200` after 9 s; the route shows `UnsupportedField`",
+                "D": "The route is rejected"
+              },
+              "answer": "C",
+              "explanation": "Activity 3.4."
+            },
+            {
+              "id": "s9d3q04",
+              "type": "scenario",
+              "category": "15 seconds",
+              "question": "ProxySettingsPolicy `read: 5s` on arrivals (3 pods), and a request that takes 9 s. What happens?",
+              "options": {
+                "A": "`504` after 5 s",
+                "B": "`504` after about 15 s, then `502` immediately for the next request",
+                "C": "`504` after 5 s, then `200` from another pod",
+                "D": "`200` after 9 s"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.4: per-try timeout × 3 pods, then all benched."
+            },
+            {
+              "id": "s9d3q05",
+              "type": "scenario",
+              "category": "Snippets",
+              "question": "Why are SnippetsFilters controlled by a Helm value on the control plane?",
+              "options": {
+                "A": "Snippets need a different NGINX image",
+                "B": "A snippet is unchecked NGINX text that can break the whole Gateway's configuration, so the platform team decides whether they exist",
+                "C": "Helm values are the only way to pass text to NGINX",
+                "D": "Snippets only work with NGINX Plus"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.5."
+            },
+            {
+              "id": "s9d3q06",
+              "type": "scenario",
+              "category": "least_conn",
+              "question": "One of three arrivals pods answers 500 instantly. Why do about half the requests fail, not a third?",
+              "options": {
+                "A": "Each 500 is retried on the same pod",
+                "B": "NGINX gives a failing pod double weight",
+                "C": "`random two least_conn` prefers the pod with fewer open connections, and the fast-failing pod usually has none",
+                "D": "The readiness probe fails, so the other pods are removed"
+              },
+              "answer": "C",
+              "explanation": "Activity 3.6."
+            },
+            {
+              "id": "s9d3q07",
+              "type": "scenario",
+              "category": "Rollout",
+              "question": "A rollout of pods without readiness probes, with `failTimeout: 30s`, produced thousands of 502s. Why?",
+              "options": {
+                "A": "NGF stops reloading during rollouts",
+                "B": "New pods were refused once and benched for 30 s while old pods left, until no live upstreams remained",
+                "C": "failTimeout delays readiness probes",
+                "D": "POST requests are always 502 during rollouts"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.7."
+            },
+            {
+              "id": "s9d3q08",
+              "type": "scenario",
+              "category": "Filter vs policy",
+              "question": "What's the difference between NGF's AuthenticationFilter and a RateLimitPolicy in how they attach?",
+              "options": {
+                "A": "Both are referenced from the route",
+                "B": "Both point at the Gateway only",
+                "C": "The filter applies to the whole Gateway",
+                "D": "The filter is referenced from a route rule (`ExtensionRef`); the policy points at its target (`targetRefs`)"
+              },
+              "answer": "D",
+              "explanation": "Concept 1.1."
+            },
+            {
+              "id": "s9d3q09",
+              "type": "config",
+              "category": "Rate limit",
+              "question": "RateLimitPolicy 5r/s, burst 10, `noDelay: true`, `rejectCode: 429`. 25 requests at once give…",
+              "options": {
+                "A": "25 × 200, the extra ones delayed",
+                "B": "About 11 × 200 and 14 × 429",
+                "C": "5 × 200 and 20 × 429",
+                "D": "10 × 200 and 15 × 503"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.2."
+            },
+            {
+              "id": "s9d3q10",
+              "type": "config",
+              "category": "Basic auth",
+              "question": "What does NGF's AuthenticationFilter of type Basic need as its Secret?",
+              "options": {
+                "A": "A `kubernetes.io/basic-auth` Secret with `username` and `password`",
+                "B": "A ConfigMap named `htpasswd`",
+                "C": "An Opaque Secret with the htpasswd content under the key `auth`",
+                "D": "A TLS Secret"
+              },
+              "answer": "C",
+              "explanation": "Activity 3.3."
+            },
+            {
+              "id": "s9d3q11",
+              "type": "config",
+              "category": "Authorization",
+              "question": "After signing in through the AuthenticationFilter, what does the dispatch app receive unless you add a filter?",
+              "options": {
+                "A": "Nothing: NGINX always strips it",
+                "B": "The `Authorization` header, with the credentials",
+                "C": "A JWT instead of the password",
+                "D": "An `X-Authenticated-User` header only"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.3: add RequestHeaderModifier remove."
+            },
+            {
+              "id": "s9d3q12",
+              "type": "config",
+              "category": "Snippet",
+              "question": "Which snippet makes 5 s the total budget for an arrivals request and treats a 500 as a failure?",
+              "options": {
+                "A": "`proxy_read_timeout 5s; proxy_next_upstream error timeout http_500; proxy_next_upstream_timeout 5s;`",
+                "B": "`proxy_read_timeout 5s;` alone",
+                "C": "`proxy_connect_timeout 5s; proxy_next_upstream off;`",
+                "D": "`client_body_timeout 5s; proxy_intercept_errors on;`"
+              },
+              "answer": "A",
+              "explanation": "Activities 3.5 and 3.6."
+            },
+            {
+              "id": "s9d3q13",
+              "type": "config",
+              "category": "Passive health",
+              "question": "Which NGF resource sets `max_fails=1 fail_timeout=30s` on the arrivals upstream?",
+              "options": {
+                "A": "ProxySettingsPolicy `timeout`",
+                "B": "ClientSettingsPolicy `keepAlive`",
+                "C": "A GRPCRoute filter",
+                "D": "UpstreamSettingsPolicy `healthCheck.passive`, targeting the Service"
+              },
+              "answer": "D",
+              "explanation": "Activity 3.6."
+            },
+            {
+              "id": "s9d3q14",
+              "type": "config",
+              "category": "Default size",
+              "question": "Neither controller sets `client_max_body_size` by default. What limit applies?",
+              "options": {
+                "A": "NGINX's default, 1 MB",
+                "B": "Unlimited",
+                "C": "10 MB",
+                "D": "64 KB"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.1."
+            },
+            {
+              "id": "s9d3q15",
+              "type": "diagnose",
+              "category": "No status",
+              "question": "A SnippetsFilter shows no status at all, while others are Accepted. What's the likely cause?",
+              "options": {
+                "A": "The filter's namespace has no ReferenceGrant",
+                "B": "NGINX rejected the directives",
+                "C": "Snippets weren't enabled on the control plane when it was created; enable them, then apply it again",
+                "D": "The data plane pod is restarting"
+              },
+              "answer": "C",
+              "explanation": "Activity 3.5."
+            },
+            {
+              "id": "s9d3q16",
+              "type": "diagnose",
+              "category": "Affected",
+              "question": "A route's status suddenly shows `RateLimitPolicyAffected=True`. What happened?",
+              "options": {
+                "A": "The route exceeded its rate limit",
+                "B": "NGF limits status updates",
+                "C": "The route's backend is overloaded",
+                "D": "Someone attached a RateLimitPolicy that targets this route"
+              },
+              "answer": "D",
+              "explanation": "Concept 1.1 and Activity 3.2."
+            },
+            {
+              "id": "s9d3q17",
+              "type": "diagnose",
+              "category": "Curl 16",
+              "question": "Under heavy HTTP/2 load during a rollout, a few requests end with curl exit 16 on both controllers, none with HTTP/1.1. The likely cause?",
+              "options": {
+                "A": "Wrong certificate on some pods",
+                "B": "The rate limit rejecting requests",
+                "C": "The readiness probe failing",
+                "D": "HTTP/2 streams closed while NGINX reloads"
+              },
+              "answer": "D",
+              "explanation": "Activity 3.7 note."
+            },
+            {
+              "id": "s9d3q18",
+              "type": "recall",
+              "category": "Gaps",
+              "question": "Which NIC VirtualServer upstream fields have no NGF policy equivalent?",
+              "options": {
+                "A": "`max-fails` and `fail-timeout`",
+                "B": "`read-timeout` and `connect-timeout`",
+                "C": "`next-upstream`, `next-upstream-timeout` and `next-upstream-tries`",
+                "D": "`lb-method` and `keepalive`"
+              },
+              "answer": "C",
+              "explanation": "Concept 1.2."
+            },
+            {
+              "id": "s9d3q19",
+              "type": "recall",
+              "category": "Helm",
+              "question": "Which Helm value enables snippets in NGF?",
+              "options": {
+                "A": "`nginxGateway.snippets.enable`",
+                "B": "`controller.enableSnippets`",
+                "C": "`nginx.snippets: true`",
+                "D": "`gateway.allowSnippets`"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.5; NIC's is controller.enableSnippets."
+            },
+            {
+              "id": "s9d3q20",
+              "type": "recall",
+              "category": "Auth types",
+              "question": "Which AuthenticationFilter types work with open source NGF?",
+              "options": {
+                "A": "Basic and APIKey (JWT and OIDC need NGINX Plus)",
+                "B": "Basic only",
+                "C": "JWT and OIDC",
+                "D": "All four, with no difference"
+              },
+              "answer": "A",
+              "explanation": "Concept 1.2."
+            }
+          ],
+          "extra_pools": [
+            {
+              "pool": "enterprise",
+              "title": "Enterprise (Optional): NGINX Plus on Both Controllers, and AI Inference Routing",
+              "track": "enterprise",
+              "optional": true,
+              "questions": [
+                {
+                  "id": "s9d3e01",
+                  "type": "scenario",
+                  "category": "Placement",
+                  "question": "Why send completion requests with the same long prompt prefix to the same model server?",
+                  "options": {
+                    "A": "That pod has the prefix in its KV cache and skips most of the prompt processing",
+                    "B": "Model servers refuse prompts they haven't seen",
+                    "C": "It keeps the connection count equal",
+                    "D": "LoRA adapters only load once per day"
+                  },
+                  "answer": "A",
+                  "explanation": "Concept 1.1 and Activity 3.3."
+                },
+                {
+                  "id": "s9d3e02",
+                  "type": "scenario",
+                  "category": "EPP",
+                  "question": "What does the endpoint picker do for each request?",
+                  "options": {
+                    "A": "Proxies the request and streams the answer",
+                    "B": "Tells NGINX which pod in the pool should get it, based on prefixes, queues, cache and adapters",
+                    "C": "Rewrites the prompt",
+                    "D": "Authenticates the user"
+                  },
+                  "answer": "B",
+                  "explanation": "Concept 1.2."
+                },
+                {
+                  "id": "s9d3e03",
+                  "type": "scenario",
+                  "category": "Fail-open",
+                  "question": "The EPP is down and the pool is `FailOpen`. What happens to requests?",
+                  "options": {
+                    "A": "They get 503 until the EPP is back",
+                    "B": "They queue in NGINX",
+                    "C": "They go to NIC",
+                    "D": "They're still answered, by any pod in the pool, without smart placement"
+                  },
+                  "answer": "D",
+                  "explanation": "Activity 3.4."
+                },
+                {
+                  "id": "s9d3e04",
+                  "type": "scenario",
+                  "category": "Fail-close",
+                  "question": "When is `FailClose` the better choice?",
+                  "options": {
+                    "A": "When the EPP is slow",
+                    "B": "When sending a request to the wrong pod is worse than not answering, for example when the EPP enforces which pods may serve a tenant",
+                    "C": "When there's only one model server",
+                    "D": "Always, for production"
+                  },
+                  "answer": "B",
+                  "explanation": "Activity 3.4."
+                },
+                {
+                  "id": "s9d3e05",
+                  "type": "config",
+                  "category": "Route",
+                  "question": "How does an HTTPRoute send traffic to an InferencePool?",
+                  "options": {
+                    "A": "A `backendRef` with group `inference.networking.k8s.io`, kind `InferencePool`",
+                    "B": "An NGF InferenceFilter",
+                    "C": "An annotation on the Service",
+                    "D": "A GRPCRoute to the EPP"
+                  },
+                  "answer": "A",
+                  "explanation": "Activity 3.2."
+                },
+                {
+                  "id": "s9d3e06",
+                  "type": "config",
+                  "category": "Directives",
+                  "question": "What does NGF generate for a rule whose backend is an InferencePool?",
+                  "options": {
+                    "A": "`js_content` calling an njs picker",
+                    "B": "`grpc_pass` to the model servers",
+                    "C": "`inference_epp on`, the EPP's address, `inference_failopen`, and `proxy_pass http://$inference_endpoint`",
+                    "D": "`split_clients` across the pool"
+                  },
+                  "answer": "C",
+                  "explanation": "Activity 3.2."
+                },
+                {
+                  "id": "s9d3e07",
+                  "type": "config",
+                  "category": "Helm",
+                  "question": "The router chart install says `not found` for `--version 0.11.0`. Fix?",
+                  "options": {
+                    "A": "Add `--devel`",
+                    "B": "Use `--version v0.11.0`: the chart's tags keep the `v`",
+                    "C": "Use a different repository",
+                    "D": "Install the CRDs first"
+                  },
+                  "answer": "B",
+                  "explanation": "Activity 3.1."
+                },
+                {
+                  "id": "s9d3e08",
+                  "type": "diagnose",
+                  "category": "TLS skipped",
+                  "question": "The route shows `EndpointPickerTLSVerificationSkipped=True`. Meaning?",
+                  "options": {
+                    "A": "Traffic to the EPP is unencrypted",
+                    "B": "The EPP was skipped for this request",
+                    "C": "The route has no TLS listener",
+                    "D": "NGINX talks TLS to the EPP but doesn't verify its certificate, because there's no BackendTLSPolicy"
+                  },
+                  "answer": "D",
+                  "explanation": "Activity 3.2."
+                },
+                {
+                  "id": "s9d3e09",
+                  "type": "diagnose",
+                  "category": "Unknown model",
+                  "question": "A request for a model nobody serves gets 404 with no `X-Inference-Pod`. Where was it refused?",
+                  "options": {
+                    "A": "By the model server",
+                    "B": "By NGINX's default server",
+                    "C": "By the EPP, before any model server",
+                    "D": "By the HTTPRoute matches"
+                  },
+                  "answer": "C",
+                  "explanation": "Activity 3.3."
+                },
+                {
+                  "id": "s9d3e10",
+                  "type": "recall",
+                  "category": "NIC",
+                  "question": "Which controller in this sprint supports the Inference Extension?",
+                  "options": {
+                    "A": "Only NGINX Gateway Fabric",
+                    "B": "Only NIC",
+                    "C": "Both",
+                    "D": "Neither; it needs NGINX Plus"
+                  },
+                  "answer": "A",
+                  "explanation": "Concept 1.3."
+                }
+              ]
+            }
+          ]
+        }
+      ]
     }
   ]
 }

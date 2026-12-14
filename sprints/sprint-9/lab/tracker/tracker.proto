@@ -1,0 +1,22 @@
+syntax = "proto3";
+package copperline.tracker.v1;
+
+// Where is a vehicle now? A unary call, and a server stream that follows it.
+service Tracker {
+  rpc Locate (LocateRequest) returns (Position) {}
+  rpc Follow (LocateRequest) returns (stream Position) {}
+}
+
+message LocateRequest {
+  string vehicle = 1;   // e.g. "bus-42"
+  int32 updates = 2;    // Follow: how many positions to stream (default 5)
+}
+
+message Position {
+  string vehicle = 1;
+  double lat = 2;
+  double lon = 3;
+  string version = 4;   // tracker version that answered
+  string pod = 5;       // pod that answered
+  map<string, string> metadata = 6;  // selected request metadata, as received
+}

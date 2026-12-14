@@ -1,0 +1,11 @@
+# Helm values for the llm-d router chart (oci://ghcr.io/llm-d/charts/llm-d-router-gateway v0.11.0):
+# creates the InferencePool "assist" and its endpoint picker (EPP). Third-party software, not part of NGINX.
+router:
+  modelServers:
+    matchLabels: {app: assist-sim}      # the InferencePool's members: the model server pods
+  epp:
+    resources:                          # the chart asks for 8 CPUs and 8 GiB by default; a lab box can't give that
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 1Gi}
+provider:
+  name: none                            # no provider-specific extras: NGINX Gateway Fabric is the gateway

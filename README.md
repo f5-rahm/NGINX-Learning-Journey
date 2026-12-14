@@ -16,7 +16,7 @@ Do this once per lab box, then start with [Sprint 1, Day 1](sprints/sprint-1/day
 | :--- | :--- |
 | **Host** | One Ubuntu machine (a VM or cloud instance is fine) with 4 vCPU, 8 GB RAM and 20 GB of free disk. |
 | **Access** | Root (`sudo -i`). The labs signal NGINX processes, read container network namespaces and bind low-numbered ports. |
-| **Network** | Outbound internet for packages and container images. Reach the lab ports (8081–8099, 8443 TCP+UDP, 8090) from your browser if you want to use the quiz page from a workstation. |
+| **Network** | Outbound internet for packages and container images. Reach the lab ports (8081–8108, 8443 TCP+UDP, 8090) from your browser if you want to use the quiz page from a workstation. |
 | **NGINX** | Mainline from the nginx.org repository, not Ubuntu's package. It's current, and it includes the `nginx-debug` binary used in Sprint 1. Sprints 1–3 run it on the host. |
 | **Docker Engine** | Required from Sprint 3 (the HTTP/3 checks) and for every lab from Sprint 4 on, which run NGINX and their backends in containers. Also used by every NGINX Plus side quest. |
 | **Host tools** | `git`, `curl`, `openssl`, `python3` (standard library only, nothing to `pip install`), `jq`, `iproute2` (`ss`, `nstat`) and `procps` (`ps`, `sysctl`), and the trace tools `strace`, `sysstat`, `tcpdump`, `lsof`. Most Ubuntu installs already have `iproute2` and `procps`; minimal images don't. |
@@ -60,6 +60,7 @@ Then:
 * **Each sprint's README** has that sprint's port map and its lab setup (`mocks.sh`, `make_certs.sh`, or `lab.sh up`). Logs, temp files, caches, certificates and keys are created by those steps, never committed.
 * **The quizzes** run from the repo: `cd /srv/nginx-journey && python3 -m http.server 8090`, then open `http://<lab-host>:8090/quiz.html?sprint=1&day=1`.
 * **The NGINX Plus side quests** need the one-time license setup in [`docs/nginx-plus-lab.md`](docs/nginx-plus-lab.md).
+* **Two kind clusters at once** (an earlier sprint's still running) need more Linux inotify instances than Ubuntu's default. Sprint 9's `lab.sh up` raises `fs.inotify.max_user_instances` to 512 and `fs.inotify.max_user_watches` to 524288 until the next reboot; to keep them, put the same two settings in `/etc/sysctl.d/`.
 * **Each sprint's test** (`test_sprintNN.sh`) fails its checks against the starter config. That's expected, because the lab is to make them pass. From Sprint 4 on, the test also prints a "ready to go" banner when the lab is up and the starter loads.
 * **To check a new lab box or a change to these steps**, [`docs/fresh-clone-test/`](docs/fresh-clone-test/README.md) runs this setup and every sprint lab in a clean Ubuntu container.
 
@@ -260,9 +261,13 @@ S05: Oct 26-30 (3d - Rate Limiting)   [Nov 26-27: Thanksgiving Break]        [De
 * **Lab:** Copperline Transit's Edge, on a 3-node kind cluster, validated by `test_sprint08.sh` (10 assertions). Details: [`sprints/sprint-8/README.md`](sprints/sprint-8/README.md).
 
 ### Sprint 9: Next-Gen Kubernetes Gateway API (Nov 23–25, 3 Days - Thanksgiving Week)
-* **Focus:** The successor to Kubernetes Ingress: the official Kubernetes Gateway API.
-* **Key Topics:** Role-oriented API architecture (Infrastructure Provider $\to$ Cluster Operator $\to$ Application Developer), `GatewayClass`, `Gateway`, `HTTPRoute`, `GRPCRoute`, cross-namespace routing, and NGINX Gateway Fabric (NGF) architecture.
-* **Enterprise Side Quest:** GenAI LLM Inference Extensions: routing prompts across multiple LLM backends based on model parameters and latency.
+* **Focus:** The Gateway API on **F5 NGINX Gateway Fabric** 2.9, installed **next to F5 NGINX Ingress Controller** from Sprint 8 in one cluster, on the same Copperline apps. Comparisons this sprint are NIC vs NGF: where standard Gateway API fields replace NIC's annotations and VirtualServer fields, where NGF's own policies take over, and where neither has a field.
+* **Daily Structure:**
+  * **Day 1:** The resources and their owners, CRDs and channels, NGF's control plane and per-Gateway data plane vs NIC's single pod, who can read Secrets, status conditions vs STATE, the same routes as HTTPRoute and Ingress, translation differences, listener ports that roll the data plane, a control plane outage. Quiz: [Day 1 Quiz](quiz.html?sprint=9&day=1).
+  * **Day 2:** Matching and precedence vs VirtualServer, namespace-based ownership (`allowedRoutes`, `allowedListeners`, ReferenceGrant) vs NIC's path delegation, a certificate read from the security team's namespace, ListenerSet, GRPCRoute vs a gRPC VirtualServer. Quiz: [Day 2 Quiz](quiz.html?sprint=9&day=2).
+  * **Day 3:** Policy attachment and NGF's policy catalog vs NIC's, unsupported standard fields, the Sprint 8 timeout and half-broken pod again (SnippetsFilter where NGF has no field), then the sprint lab. Quiz: [Day 3 Quiz](quiz.html?sprint=9&day=3).
+* **Enterprise Side Quest:** two parts. Part 1: NIC and NGF with NGINX Plus (this also covers Sprint 8's deferred side quest; waiting for a renewed lab license). Part 2: the Gateway API Inference Extension on NGF: an InferencePool behind an endpoint picker, prefix affinity, fail-open: [guide](sprints/sprint-9/day_03_enterprise.md), [Enterprise Quiz](quiz.html?sprint=9&day=3&pool=enterprise).
+* **Lab:** Copperline's Edge on Gateway Fabric (Sprint 8's requirements ported, plus a certificate kept in another namespace, a gRPC tracker and the fares team's own hostname), on a 3-node kind cluster, validated by `test_sprint09.sh` (12 assertions). Details: [`sprints/sprint-9/README.md`](sprints/sprint-9/README.md).
 
 ### Sprint 10: Advanced Microservices & Enterprise Ingress (Nov 30–Dec 4, 3 Days)
 * **Focus:** High-throughput microservice communication and hybrid infrastructure connectivity.
@@ -330,13 +335,15 @@ The entire 14-week journey is engineered to run seamlessly on a **single 4 vCPU 
        │
        ├────► Port 8090 ──────► Quiz page (python3 -m http.server)
        │
-       └────► Ports 8098/8099 ─► Ephemeral `kind` Cluster (Kubernetes Lab Sandboxes, Sprint 8 on)
-              (8086/8087 Plus)   - F5 NGINX Ingress Controller / Gateway Fabric
+       └────► Ports 8098/8099 ─► Ephemeral `kind` Clusters (Kubernetes Lab Sandboxes, Sprint 8 on)
+              (8086/8087 Plus)   - Sprint 8: F5 NGINX Ingress Controller
+              Ports 8101–8104    - Sprint 9: Gateway Fabric (8101/8102) and NIC (8103/8104)
+              (8105–8108 Plus)
                                  - Torn down and rebuilt with each sprint's ./lab.sh down / up
 ```
 
 * **Memory Budget:**
   * Host OS & Docker Daemon: ~1.2 GB
   * Sprint lab containers (Sprints 4–6): well under 0.5 GB; Sprint 7 adds Keycloak, about 0.7 GB in all
-  * Ephemeral `kind` cluster (Sprints 8–10): three nodes, about 1.5 GB in Sprint 8 (measured), a little more with the Plus controller
+  * Ephemeral `kind` cluster (Sprints 8–10): three nodes, about 1.5 GB in Sprint 8 and 2.6 GB in Sprint 9 with both controllers (measured), a little more with the Plus controllers
   * **Free Headroom:** ~4.0 GB (plus recommended 4 GB swapfile for buffer safety).

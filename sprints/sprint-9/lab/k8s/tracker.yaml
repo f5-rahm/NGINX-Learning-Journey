@@ -1,0 +1,93 @@
+# Copperline Transit: the vehicle tracker, a gRPC service (package copperline.tracker.v1, see lab/tracker/tracker.proto).
+# Applied by ./lab.sh up and ./lab.sh reset. Each pod installs grpcio from PyPI when it starts (about 10 s),
+# compiles the .proto, and serves the Tracker service, gRPC health and server reflection on port 50051.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tracker-v1
+  namespace: transit
+  labels: {app: tracker, version: v1}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: tracker, version: v1}
+  template:
+    metadata:
+      labels: {app: tracker, version: v1}
+    spec:
+      containers:
+      - name: grpc
+        image: python:3.12-slim
+        command: ["sh", "-c", "pip install -q --no-cache-dir --disable-pip-version-check --root-user-action=ignore grpcio-tools==1.76.0 grpcio-health-checking==1.76.0 grpcio-reflection==1.76.0 && exec python -u /code/tracker.py"]
+        env:
+        - {name: VERSION, value: "v1"}
+        - name: POD_NAME
+          valueFrom: {fieldRef: {fieldPath: metadata.name}}
+        ports:
+        - {name: grpc, containerPort: 50051}
+        readinessProbe:                  # Kubernetes' built-in gRPC probe calls grpc.health.v1.Health/Check
+          grpc: {port: 50051}
+          periodSeconds: 2
+        volumeMounts:
+        - {name: code, mountPath: /code}
+      volumes:
+      - name: code
+        configMap: {name: tracker-code}   # tracker.py + tracker.proto, created by lab.sh from lab/tracker/
+---
+# Selects v1 only.
+apiVersion: v1
+kind: Service
+metadata:
+  name: tracker
+  namespace: transit
+spec:
+  type: ClusterIP
+  selector: {app: tracker, version: v1}
+  ports:
+  - {name: grpc, port: 50051, targetPort: grpc, appProtocol: kubernetes.io/h2c}
+---
+# The tracker, next version.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tracker-v2
+  namespace: transit
+  labels: {app: tracker, version: v2}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: tracker, version: v2}
+  template:
+    metadata:
+      labels: {app: tracker, version: v2}
+    spec:
+      containers:
+      - name: grpc
+        image: python:3.12-slim
+        command: ["sh", "-c", "pip install -q --no-cache-dir --disable-pip-version-check --root-user-action=ignore grpcio-tools==1.76.0 grpcio-health-checking==1.76.0 grpcio-reflection==1.76.0 && exec python -u /code/tracker.py"]
+        env:
+        - {name: VERSION, value: "v2"}
+        - name: POD_NAME
+          valueFrom: {fieldRef: {fieldPath: metadata.name}}
+        ports:
+        - {name: grpc, containerPort: 50051}
+        readinessProbe:
+          grpc: {port: 50051}
+          periodSeconds: 2
+        volumeMounts:
+        - {name: code, mountPath: /code}
+      volumes:
+      - name: code
+        configMap: {name: tracker-code}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tracker-v2
+  namespace: transit
+spec:
+  type: ClusterIP
+  selector: {app: tracker, version: v2}
+  ports:
+  - {name: grpc, port: 50051, targetPort: grpc, appProtocol: kubernetes.io/h2c}

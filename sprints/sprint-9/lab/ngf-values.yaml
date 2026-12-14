@@ -1,0 +1,18 @@
+# Helm values for NGINX Gateway Fabric 2.9.2 (open source), chart oci://ghcr.io/nginx/charts/nginx-gateway-fabric 2.9.2.
+# Everything not set here keeps the chart's default (helm show values ... --version 2.9.2).
+nginxGateway:                            # the control plane: one Deployment in namespace nginx-gateway
+  gatewayClassName: nginx                # the GatewayClass this install creates and serves
+  productTelemetry:
+    enable: false                        # the lab doesn't send product telemetry to F5
+nginx:                                   # the data plane: one NGINX Deployment per Gateway, in the Gateway's namespace
+  service:
+    type: NodePort                       # kind has no cloud load balancer
+    externalTrafficPolicy: Cluster
+    nodePorts:                           # Gateway listener port -> NodePort; kind maps host 8101/8102 to these
+    - {port: 30101, listenerPort: 80}
+    - {port: 30102, listenerPort: 443}
+  pod:
+    nodeSelector:                        # on the control-plane node, where kind's port mappings land
+      kubernetes.io/hostname: s9-control-plane
+    tolerations:
+    - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}

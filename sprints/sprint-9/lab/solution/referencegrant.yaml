@@ -1,0 +1,11 @@
+# 1: written by the security team in THEIR namespace: the Gateway in edge may read this one Secret.
+apiVersion: gateway.networking.k8s.io/v1
+kind: ReferenceGrant
+metadata:
+  name: edge-gateway-reads-copperline-tls
+  namespace: certs
+spec:
+  from:
+  - {group: gateway.networking.k8s.io, kind: Gateway, namespace: edge}
+  to:
+  - {group: "", kind: Secret, name: copperline-tls}

@@ -1,0 +1,56 @@
+# Side quest Part 2: "Ask Copperline", three model server pods for the Inference Extension.
+# The llm-d inference simulator speaks the vLLM/OpenAI API and publishes vLLM-style metrics (queue, KV cache)
+# without a GPU or a real model. It "serves" one base model and two LoRA adapters.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: assist
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: assist-sim
+  namespace: assist
+  labels: {app: assist-sim}
+spec:
+  replicas: 3
+  selector:
+    matchLabels: {app: assist-sim}
+  template:
+    metadata:
+      labels: {app: assist-sim}
+    spec:
+      containers:
+      - name: vllm-sim
+        image: ghcr.io/llm-d/llm-d-inference-sim:v1.0.0
+        args:
+        - --model
+        - copperline/assist-8b              # the base model's name
+        - --port
+        - "8000"
+        - --max-loras
+        - "2"
+        - --lora-modules                    # two fine-tuned adapters on top of it
+        - '{"name": "trip-planner"}'
+        - '{"name": "lost-and-found"}'
+        env:
+        - name: POD_NAME
+          valueFrom: {fieldRef: {fieldPath: metadata.name}}
+        - name: NAMESPACE
+          valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+        ports:
+        - {name: http, containerPort: 8000}
+        resources:
+          requests: {cpu: 10m}
+---
+# A plain Service over the same pods, for comparing "any pod" with "the pod the endpoint picker chose"
+apiVersion: v1
+kind: Service
+metadata:
+  name: assist-plain
+  namespace: assist
+spec:
+  selector: {app: assist-sim}
+  ports:
+  - {name: http, port: 8000, targetPort: http}

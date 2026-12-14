@@ -1,0 +1,18 @@
+# The Sprint 9 cluster: one control-plane node and two workers, each a Docker container.
+# kind maps host ports to NodePorts on the control-plane node, where both controllers' NGINX pods run.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: s9
+nodes:
+- role: control-plane
+  extraPortMappings:
+  - {containerPort: 30101, hostPort: 8101, protocol: TCP}   # NGINX Gateway Fabric: Gateway listener 80 (HTTP)
+  - {containerPort: 30102, hostPort: 8102, protocol: TCP}   # NGINX Gateway Fabric: Gateway listener 443 (HTTPS)
+  - {containerPort: 30103, hostPort: 8103, protocol: TCP}   # NGINX Ingress Controller: HTTP
+  - {containerPort: 30104, hostPort: 8104, protocol: TCP}   # NGINX Ingress Controller: HTTPS
+  - {containerPort: 30105, hostPort: 8105, protocol: TCP}   # Side quest: NGINX Ingress Controller with NGINX Plus, HTTP
+  - {containerPort: 30106, hostPort: 8106, protocol: TCP}   # Side quest: NGINX Ingress Controller with NGINX Plus, HTTPS
+  - {containerPort: 30107, hostPort: 8107, protocol: TCP}   # Side quest: NGINX Gateway Fabric with NGINX Plus, listener 80
+  - {containerPort: 30108, hostPort: 8108, protocol: TCP}   # Side quest: NGINX Gateway Fabric with NGINX Plus, listener 443
+- role: worker
+- role: worker

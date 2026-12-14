@@ -1,0 +1,125 @@
+# The transit team's routes (namespace transit). Requirements 1, 2, 5, 6, 7, 9, 10.
+# 1: plain HTTP → HTTPS. The lab's HTTPS port is 8102, so the redirect names it.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: to-https
+  namespace: transit
+spec:
+  parentRefs:
+  - {name: copperline, namespace: edge, sectionName: http}
+  hostnames: ["transit.copperline.test"]
+  rules:
+  - filters:
+    - type: RequestRedirect
+      requestRedirect: {scheme: https, port: 8102, statusCode: 301}
+---
+# 2 + 6: / → web; /dispatch → dispatch behind Basic sign-in, the credentials removed before the app
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: transit
+  namespace: transit
+spec:
+  parentRefs:
+  - {name: copperline, namespace: edge, sectionName: https}
+  hostnames: ["transit.copperline.test"]
+  rules:
+  - backendRefs:
+    - {name: web, port: 80}
+  - matches:
+    - path: {type: PathPrefix, value: /dispatch}
+    filters:
+    - type: ExtensionRef
+      extensionRef: {group: gateway.nginx.org, kind: AuthenticationFilter, name: dispatchers}
+    - type: RequestHeaderModifier
+      requestHeaderModifier: {remove: [Authorization]}
+    backendRefs:
+    - {name: dispatch, port: 80}
+---
+apiVersion: gateway.nginx.org/v1alpha1
+kind: AuthenticationFilter
+metadata:
+  name: dispatchers
+  namespace: transit
+spec:
+  type: Basic
+  basic:
+    realm: Copperline dispatch
+    secretRef: {name: dispatch-users}    # Opaque Secret, key "auth" = lab/secrets/htpasswd (apply.sh creates it)
+---
+# 2 + 5 + 7 + 9: /arrivals, its canary, its 5-second limit and its half-broken-pod handling.
+# A route of its own, so the snippet below touches arrivals only.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: arrivals
+  namespace: transit
+spec:
+  parentRefs:
+  - {name: copperline, namespace: edge, sectionName: https}
+  hostnames: ["transit.copperline.test"]
+  rules:
+  - matches:                             # 5: testers, by header or by cookie (Gateway API has no cookie match)
+    - path: {type: PathPrefix, value: /arrivals}
+      headers: [{name: X-Canary, value: always}]
+    - path: {type: PathPrefix, value: /arrivals}
+      headers: [{name: Cookie, type: RegularExpression, value: '(^|;\s*)canary=always(;|$)'}]
+    filters:
+    - {type: ExtensionRef, extensionRef: {group: gateway.nginx.org, kind: SnippetsFilter, name: arrivals-upstream}}
+    backendRefs:
+    - {name: arrivals-v2, port: 80}
+  - matches:                             # 5: everyone else, 10% to v2
+    - path: {type: PathPrefix, value: /arrivals}
+    filters:
+    - {type: ExtensionRef, extensionRef: {group: gateway.nginx.org, kind: SnippetsFilter, name: arrivals-upstream}}
+    backendRefs:
+    - {name: arrivals, port: 80, weight: 90}
+    - {name: arrivals-v2, port: 80, weight: 10}
+---
+# 7 + 9: what HTTPRoute timeouts/retry can't do on Gateway Fabric 2.9 (unsupported) and no NGF policy offers:
+# one 5-second budget for the whole request, and a 500 counts as a failure (another pod is tried; for GETs).
+apiVersion: gateway.nginx.org/v1alpha1
+kind: SnippetsFilter
+metadata:
+  name: arrivals-upstream
+  namespace: transit
+spec:
+  snippets:
+  - context: http.server.location
+    value: |
+      proxy_read_timeout 5s;
+      proxy_next_upstream error timeout http_500;
+      proxy_next_upstream_timeout 5s;
+---
+# 9: a pod that failed is left alone for 30 s (applies to every route that uses the arrivals Service)
+apiVersion: gateway.nginx.org/v1alpha1
+kind: UpstreamSettingsPolicy
+metadata:
+  name: arrivals-passive-health
+  namespace: transit
+spec:
+  targetRefs:
+  - {group: core, kind: Service, name: arrivals}
+  healthCheck:
+    passive:
+      maxFails: 1
+      failTimeout: 30s
+---
+# 10: the vehicle tracker over gRPC, with its own canary by metadata
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata:
+  name: tracker
+  namespace: transit
+spec:
+  parentRefs:
+  - {name: copperline, namespace: edge, sectionName: https}
+  hostnames: ["tracker.copperline.test"]
+  rules:
+  - matches:
+    - headers: [{name: x-canary, value: always}]
+    backendRefs:
+    - {name: tracker-v2, port: 50051}
+  - backendRefs:
+    - {name: tracker, port: 50051}
