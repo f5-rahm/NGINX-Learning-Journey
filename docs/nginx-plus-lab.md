@@ -110,3 +110,18 @@ From Sprint 8, NGINX Plus runs **inside the lab's kind cluster** as F5 NGINX Ing
 | **Stop** | `docker rm -f <lab>-plus` | `./lab.sh plus down` (uninstalls the release, deletes the namespace and its Secrets) |
 
 The license JWT then also exists as a Secret in the cluster: anyone who can read Secrets in `nginx-plus` can read it, and it's in etcd as given. That's fine for a lab cluster on your own box; in a shared cluster, restrict who can read that namespace's Secrets (see Sprint 8 Day 2, "Follow the private key").
+
+### NGINX Gateway Fabric with NGINX Plus (Sprint 9 On)
+
+Sprint 9 adds a second NGF install with NGINX Plus next to the open source one (`./lab.sh plus up` installs both Plus controllers). Only the **data plane** changes image; the control plane is the same.
+
+| | NGF with NGINX Plus |
+| :--- | :--- |
+| **Runs as** | Helm release `ngfplus` in namespace `nginx-gateway-plus`, installed with `--skip-crds` (the open source install owns the CRDs) |
+| **Class** | Its own GatewayClass and controller name (`nginxGateway.gatewayClassName: nginx-plus`, `gatewayControllerName: gateway.nginx.org/nginx-plus-gateway-controller`), so each control plane only handles its own Gateways |
+| **License** | Secret `nplus-license` → `nginx.usage.secretName`. NGF copies it into each Plus Gateway's namespace and its agent writes it into the data plane pod |
+| **Image pull** | Secret `regcred` → `nginx.imagePullSecret` (also copied into each Gateway's namespace) |
+| **Image** | `nginx.plus: true`, `nginx.image.repository: private-registry.nginx.com/nginx-gateway-fabric/nginx-plus` (tag = NGF version) |
+| **API / dashboard** | Port 8765 in each **data plane** pod, read-only, `127.0.0.1` only (widen with NginxProxy `nginxPlus.allowedAddresses`); `./lab.sh plus api` forwards it to `127.0.0.1:8109`. The agent writes upstreams through a unix socket with `api write=on` |
+
+Every namespace that holds a Plus Gateway holds a copy of the license JWT, which is also the registry credential: keep Plus Gateways in namespaces only the platform team can read.

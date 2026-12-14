@@ -1,0 +1,28 @@
+# Helm values for F5 NGINX Ingress Controller with NGINX Plus (side quest Part 1), chart 2.9.0 = NIC 5.8.0.
+# Runs NEXT TO the open source controllers: namespace nginx-plus, IngressClass nginx-plus, host ports 8105/8106.
+controller:
+  nginxplus: true
+  image:
+    repository: private-registry.nginx.com/nginx-ic/nginx-plus-ingress
+    tag: "5.8.0"
+  serviceAccount:
+    imagePullSecretName: regcred           # docker-registry Secret: the license JWT is the registry username
+  mgmt:
+    licenseTokenSecretName: nplus-license  # generic Secret with key license.jwt
+  ingressClass:
+    name: nginx-plus
+  config:
+    entries:
+      http2: "True"
+  service:
+    type: NodePort
+    externalTrafficPolicy: Cluster
+    httpPort: {nodePort: 30105}
+    httpsPort: {nodePort: 30106}
+  nodeSelector:
+    kubernetes.io/hostname: s9-control-plane
+  tolerations:
+  - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+  enableWeightChangesDynamicReload: true  # split weights change through the Plus API, without a reload
+  telemetryReporting:
+    enable: false

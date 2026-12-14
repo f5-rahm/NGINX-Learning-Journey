@@ -18,6 +18,7 @@ INF_CRDS="https://github.com/nginx/nginx-gateway-fabric/config/crd/inference-ext
 ROUTER_CHART=oci://ghcr.io/llm-d/charts/llm-d-router-gateway
 ROUTER_VERSION=v0.11.0
 K="kubectl --context $CTX"
+PLUS_LICENSE="${PLUS_LICENSE:-${HOME:-$(getent passwd "$(id -u)" | cut -d: -f6)}/plus/license.jwt}"
 
 say()  { printf '\033[1m==> %s\033[0m\n' "$*"; }
 ok()   { printf '  \033[32mOK\033[0m   %s\n' "$*"; }
@@ -307,6 +308,82 @@ assist() {
   esac
 }
 
+# --- Side quest Part 1: both controllers with NGINX Plus, next to the open source ones -------------------------
+nicplus_pod() { $K -n nginx-plus get pod -l app.kubernetes.io/name=nginx-ingress -o name 2>/dev/null | head -1; }
+plus_secrets() {   # the license (for NGINX Plus) and a registry pull Secret (the license JWT is the username) in namespace $1
+  $K create namespace "$1" --dry-run=client -o yaml | $K apply -f - >/dev/null
+  $K -n "$1" create secret generic nplus-license --from-file=license.jwt="$PLUS_LICENSE" --dry-run=client -o yaml | $K apply -f - >/dev/null
+  $K -n "$1" create secret docker-registry regcred --docker-server=private-registry.nginx.com \
+    --docker-username="$(cat "$PLUS_LICENSE")" --docker-password=none --dry-run=client -o yaml | $K apply -f - >/dev/null
+}
+plus() {
+  need_cluster
+  case "${1:-}" in
+    up)
+      [ -s "$PLUS_LICENSE" ] || die "No NGINX Plus license at $PLUS_LICENSE (see docs/nginx-plus-lab.md)."
+      say "NGINX Ingress Controller 5.8.0 with NGINX Plus: namespace nginx-plus, IngressClass nginx-plus, host 8105/8106"
+      plus_secrets nginx-plus
+      helm --kube-context $CTX upgrade --install nicplus $NIC_CHART --version $NIC_CHART_VERSION -n nginx-plus \
+        -f "$LAB/plus/nic-plus-values.yaml" --wait --timeout 5m >/dev/null || die "helm install nicplus failed."
+      local c i; for i in $(seq 15); do c=$(curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:8105/); [ "$c" = 404 ] && break; sleep 2; done
+      [ "$c" = 404 ] && ok "http://127.0.0.1:8105/ answers 404 (its default server)" || bad "http://127.0.0.1:8105/ answered '$c'"
+      say "NGINX Gateway Fabric $NGF_VERSION with NGINX Plus: namespace nginx-gateway-plus, GatewayClass nginx-plus, host 8107/8108"
+      plus_secrets nginx-gateway-plus
+      helm --kube-context $CTX upgrade --install ngfplus $NGF_CHART --version $NGF_VERSION -n nginx-gateway-plus --skip-crds \
+        -f "$LAB/plus/ngf-plus-values.yaml" --wait --timeout 5m >/dev/null || die "helm install ngfplus failed."
+      $K wait --for=condition=Accepted gatewayclass/nginx-plus --timeout=60s >/dev/null 2>&1 \
+        && ok "GatewayClass nginx-plus Accepted (controller gateway.nginx.org/nginx-plus-gateway-controller)" || bad "GatewayClass nginx-plus not Accepted"
+      ;;
+    down)
+      plus api-stop
+      for g in $($K get gateway -A -o jsonpath='{range .items[?(@.spec.gatewayClassName=="nginx-plus")]}{.metadata.namespace}/{.metadata.name} {end}' 2>/dev/null); do
+        $K -n "${g%/*}" delete gateway "${g#*/}" >/dev/null 2>&1; done
+      helm --kube-context $CTX -n nginx-plus uninstall nicplus >/dev/null 2>&1
+      helm --kube-context $CTX -n nginx-gateway-plus uninstall ngfplus >/dev/null 2>&1
+      $K delete namespace nginx-plus nginx-gateway-plus --wait=false >/dev/null 2>&1
+      ok "Plus controllers, their Gateways and namespaces removed (the open source lab keeps running)"
+      ;;
+    api)   # read-only Plus APIs and dashboards on the host: NIC Plus on 127.0.0.1:8085, NGF Plus (edge/copperline-plus) on 127.0.0.1:8109
+      plus api-stop; mkdir -p "$LAB/run"
+      local p g; p=$(nicplus_pod); g=$(gw_pod edge copperline-plus)
+      [ -n "$p" ] && { nohup $K -n nginx-plus port-forward --address 127.0.0.1 "$p" 8085:8080 >"$LAB/run/plus-api-nic.log" 2>&1 & echo $! >> "$LAB/run/plus-api.pid"; }
+      [ -n "$g" ] && { nohup $K -n edge port-forward --address 127.0.0.1 "pod/$g" 8109:8765 >"$LAB/run/plus-api-gw.log" 2>&1 & echo $! >> "$LAB/run/plus-api.pid"; }
+      sleep 3
+      curl -s -m 3 http://127.0.0.1:8085/api/ >/dev/null && ok "NIC Plus:  http://127.0.0.1:8085/dashboard.html  API http://127.0.0.1:8085/api/9/" || bad "NIC Plus API not reachable (is ./lab.sh plus up done?)"
+      curl -s -m 3 http://127.0.0.1:8109/api/ >/dev/null && ok "NGF Plus:  http://127.0.0.1:8109/dashboard.html  API http://127.0.0.1:8109/api/9/ (Gateway edge/copperline-plus)" || bad "NGF Plus API not reachable (does Gateway edge/copperline-plus exist and run?)"
+      ;;
+    api-stop)
+      [ -s "$LAB/run/plus-api.pid" ] && kill $(cat "$LAB/run/plus-api.pid") 2>/dev/null; rm -f "$LAB/run/plus-api.pid"
+      ;;
+    reloads)
+      local p g; g=$(gw_pod edge copperline-plus); p=$(nicplus_pod)
+      if [ -n "$g" ]; then
+        local l; l=$($K -n edge logs "$g" -c nginx 2>/dev/null)
+        echo "NGF Plus (edge/copperline-plus, pod $g): $(grep -c 'Config apply successful' <<<"$l") config applies (reloads), $(grep -c 'Successfully updated HTTP Upstreams' <<<"$l") upstream updates through the Plus API"
+      else echo "NGF Plus: no data plane pod for edge/copperline-plus"; fi
+      [ -n "$p" ] && $K get --raw "/api/v1/namespaces/nginx-plus/pods/${p#pod/}:9113/proxy/metrics" 2>/dev/null \
+        | grep -E '^nginx_ingress_controller_nginx_reloads_total' | sed -E 's/\{class="[^"]*",?/{/; s/^nginx_ingress_controller_nginx_reloads_total/NIC Plus: reloads_total/'
+      ;;
+    conf)
+      case "${2:-}" in
+        nic) local p; p=$(nicplus_pod); [ -n "$p" ] || die "NIC Plus isn't installed."
+             if [ -z "${3:-}" ]; then $K -n nginx-plus exec $p -- ls /etc/nginx/conf.d; else $K -n nginx-plus exec $p -- cat "/etc/nginx/conf.d/$3"; fi ;;
+        gw)  shift 2; conf "${1:-}" edge/copperline-plus ;;
+        *)   die "usage: ./lab.sh plus conf nic [FILE] | gw [FILE|DIR/FILE|-T]" ;;
+      esac
+      ;;
+    logs)
+      case "${2:-}" in
+        nic) $K -n nginx-plus logs "$(nicplus_pod)" --tail="${3:-50}" ;;
+        gw)  $K -n edge logs "pod/$(gw_pod edge copperline-plus)" -c nginx --tail="${3:-50}" | grep -v 'closed keepalive\|waiting for request' ;;
+        ngf) $K -n nginx-gateway-plus logs deploy/ngfplus-nginx-gateway-fabric --tail="${3:-50}" ;;
+        *)   die "usage: ./lab.sh plus logs nic|gw|ngf [N]" ;;
+      esac
+      ;;
+    *) die "usage: ./lab.sh plus up|down|api|api-stop|reloads|conf nic|gw [FILE]|logs nic|gw|ngf [N]" ;;
+  esac
+}
+
 case "${1:-help}" in
   up)      shift; up "$@" ;;
   check)   check ;;
@@ -320,8 +397,9 @@ case "${1:-help}" in
   logs)    shift; logs "$@" ;;
   pki)     pki ;;
   assist)  shift; assist "$@" ;;
+  plus)    shift; plus "$@" ;;
   kubeconfig) echo "$KUBECONFIG" ;;
-  down)    kind delete cluster --name $CLUSTER ;;
+  down)    plus api-stop 2>/dev/null; kind delete cluster --name $CLUSTER ;;
   help|*)
     cat <<'EOF'
 ./lab.sh up [--no-ngf]   create the cluster (if needed), lab certs, the apps, NGINX Ingress Controller and
@@ -334,6 +412,8 @@ case "${1:-help}" in
 ./lab.sh reloads         config applies (reloads) on both controllers
 ./lab.sh logs gw|ngf|nic [N]   data plane (NGINX + agent), Gateway Fabric control plane, or NGINX Ingress Controller
 ./lab.sh pki             new lab certificates (same CA)
+./lab.sh plus up|down|api|api-stop|reloads|conf nic|gw [FILE]|logs nic|gw|ngf [N]
+                         side quest Part 1: both controllers with NGINX Plus (host 8105/8106 NIC Plus, 8107/8108 NGF Plus)
 ./lab.sh assist up|down  side quest Part 2: Inference Extension CRDs, Gateway Fabric support, model servers
 ./lab.sh kubeconfig      print the lab's kubeconfig path
 ./lab.sh down            delete the cluster (everything in it)

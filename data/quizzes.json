@@ -9266,6 +9266,146 @@
                   },
                   "answer": "A",
                   "explanation": "Concept 1.3."
+                },
+                {
+                  "id": "s9d3p01",
+                  "type": "scenario",
+                  "category": "Endpoints",
+                  "question": "Arrivals scales from 3 to 5 pods. What happens on NIC Plus and on NGF Plus?",
+                  "options": {
+                    "A": "Both reload once, like open source",
+                    "B": "NIC Plus reloads; NGF Plus updates through the API",
+                    "C": "Neither reloads: both update the upstream through the NGINX Plus API",
+                    "D": "NGF Plus restarts its data plane pod"
+                  },
+                  "answer": "C",
+                  "explanation": "Part 1, Activity 3.2: NIC endpoints reloads stay 0; NGF logs 'Successfully updated HTTP Upstreams'."
+                },
+                {
+                  "id": "s9d3p02",
+                  "type": "scenario",
+                  "category": "Weights",
+                  "question": "The arrivals canary moves from 90/10 to 50/50. Which Plus controller reloads?",
+                  "options": {
+                    "A": "Both reload",
+                    "B": "Neither reloads",
+                    "C": "NGF Plus reloads; NIC Plus with enableWeightChangesDynamicReload doesn't",
+                    "D": "NIC Plus reloads; NGF Plus doesn't"
+                  },
+                  "answer": "C",
+                  "explanation": "Activity 3.2: NGF's weights are a split_clients block in the configuration."
+                },
+                {
+                  "id": "s9d3p03",
+                  "type": "scenario",
+                  "category": "Shared policy",
+                  "question": "An UpstreamSettingsPolicy with active health checks targets a Service used by an open source and a Plus Gateway. What happens on the open source one?",
+                  "options": {
+                    "A": "It applies everything except the health check",
+                    "B": "It rejects the whole policy (Accepted=False) and applies none of it",
+                    "C": "It switches to passive health checks",
+                    "D": "Its routes to that Service stop working"
+                  },
+                  "answer": "B",
+                  "explanation": "Activity 3.3: 'active health checks are only supported with NGINX Plus'."
+                },
+                {
+                  "id": "s9d3p04",
+                  "type": "scenario",
+                  "category": "Rollout",
+                  "question": "Arrivals pods have no readiness probe, but both Plus controllers run mandatory active health checks. A rolling restart under load gives…",
+                  "options": {
+                    "A": "No errors: mandatory checks replace readiness probes",
+                    "B": "Hundreds of 502s: Kubernetes removes old pods while NGINX still holds new ones in their check",
+                    "C": "A few 503s from the queue",
+                    "D": "Errors only on NGF, because it reloads"
+                  },
+                  "answer": "B",
+                  "explanation": "Activity 3.4: Kubernetes paces rollouts by readiness, which it can't get from NGINX."
+                },
+                {
+                  "id": "s9d3p05",
+                  "type": "scenario",
+                  "category": "License copies",
+                  "question": "Where does NGF Plus keep a copy of the license JWT?",
+                  "options": {
+                    "A": "Only in the control plane's namespace",
+                    "B": "As a Secret in every namespace that holds a Plus Gateway, and as a file in its data plane pods",
+                    "C": "Only in the control plane's memory",
+                    "D": "Nowhere: NGINX Plus downloads it at start"
+                  },
+                  "answer": "B",
+                  "explanation": "Activity 3.1: copperline-plus-nginx-plus-nplus-license in edge."
+                },
+                {
+                  "id": "s9d3p06",
+                  "type": "config",
+                  "category": "JWT claims",
+                  "question": "An NGF AuthenticationFilter rule lists claims roles=dispatcher and sub (regex .+) without its own `require`. Who gets in?",
+                  "options": {
+                    "A": "Only dispatchers",
+                    "B": "Nobody: two claims need require All",
+                    "C": "Anyone with a valid token: the rule's require defaults to Any, and every token has a sub",
+                    "D": "Only tokens without roles"
+                  },
+                  "answer": "C",
+                  "explanation": "Activity 3.5: add require: All to the rule."
+                },
+                {
+                  "id": "s9d3p07",
+                  "type": "config",
+                  "category": "Health check",
+                  "question": "Where does NGF put an active health check configured in an UpstreamSettingsPolicy?",
+                  "options": {
+                    "A": "In every route location that uses the Service",
+                    "B": "In the Service object as a probe",
+                    "C": "In the data plane pod's readiness probe",
+                    "D": "In an internal named location for the upstream, separate from the routes"
+                  },
+                  "answer": "D",
+                  "explanation": "Activity 3.3: location @hc-transit_arrivals_80."
+                },
+                {
+                  "id": "s9d3p08",
+                  "type": "config",
+                  "category": "NIC queue",
+                  "question": "A NIC Plus upstream has max-conns 2, queue 20 timeout 10s, and 3 pods. 15 slow requests arrive at once. What happens?",
+                  "options": {
+                    "A": "6 go to the pods, the rest wait in NGINX's queue and are served in waves",
+                    "B": "All 15 go out at once",
+                    "C": "9 get 503 immediately",
+                    "D": "The pods are marked unhealthy"
+                  },
+                  "answer": "A",
+                  "explanation": "Activity 3.6: 6–7 s instead of 2 s; NGF has no such field."
+                },
+                {
+                  "id": "s9d3p09",
+                  "type": "diagnose",
+                  "category": "Rejected status",
+                  "question": "A valid token without the dispatcher role gets 401 from NGF Plus and 403 from NIC Plus. Why?",
+                  "options": {
+                    "A": "NIC's jwt Policy sets errorCode 403 for failed claims; NGF's filter answers 401 for both",
+                    "B": "The NGF token expired",
+                    "C": "NIC validates a different key",
+                    "D": "NGF can't read the roles claim"
+                  },
+                  "answer": "A",
+                  "explanation": "Activity 3.5."
+                },
+                {
+                  "id": "s9d3p10",
+                  "type": "recall",
+                  "category": "API",
+                  "question": "Where is the read-only NGINX Plus API and dashboard of an NGF Plus Gateway?",
+                  "options": {
+                    "A": "Port 8080 in the control plane pod",
+                    "B": "On the Gateway's listener at /api",
+                    "C": "Only through NGINX One",
+                    "D": "Port 8765 in each data plane pod, allowed from 127.0.0.1 only"
+                  },
+                  "answer": "D",
+                  "explanation": "Activity 3.2 and 3.7; widen it with NginxProxy nginxPlus.allowedAddresses."
                 }
               ]
             }

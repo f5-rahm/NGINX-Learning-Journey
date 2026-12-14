@@ -1,0 +1,26 @@
+# Helm values for NGINX Gateway Fabric with NGINX Plus (side quest Part 1), chart 2.9.2.
+# A second NGF install NEXT TO the open source one: namespace nginx-gateway-plus, its own GatewayClass
+# (nginx-plus) and controller name, so each control plane only handles its own class. Host ports 8107/8108.
+nginxGateway:
+  gatewayClassName: nginx-plus
+  gatewayControllerName: gateway.nginx.org/nginx-plus-gateway-controller
+  productTelemetry:
+    enable: false
+nginx:
+  plus: true
+  image:
+    repository: private-registry.nginx.com/nginx-gateway-fabric/nginx-plus
+  imagePullSecret: regcred                 # copied by NGF into each Gateway's namespace
+  usage:
+    secretName: nplus-license              # the license JWT, for NGINX Plus usage reporting
+  service:
+    type: NodePort
+    externalTrafficPolicy: Cluster
+    nodePorts:
+    - {listenerPort: 80, port: 30107}
+    - {listenerPort: 443, port: 30108}
+  pod:
+    nodeSelector:
+      kubernetes.io/hostname: s9-control-plane
+    tolerations:
+    - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}

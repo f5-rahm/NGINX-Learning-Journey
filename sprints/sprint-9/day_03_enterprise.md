@@ -1,13 +1,531 @@
 # Sprint 9 &bull; Day 3 Side Quest (Optional): NGINX Plus on Both Controllers, and AI Inference Routing
 **Day:** 3 of 3 (optional)  
-**Estimated Time:** Part 1: 60 minutes. Part 2: 45 minutes (15 concepts, 25 activities, 5 quiz).  
+**Estimated Time:** Part 1: 60 minutes (10 concepts, 5 setup, 45 activities). Part 2: 45 minutes (15 concepts, 25 activities, 5 quiz). One quiz covers both.  
 **Theme:** Two parts that can be done in either order. **Part 1** runs NIC and NGF with NGINX Plus side by side and compares what Plus adds to each. It also covers Sprint 8's deferred side quest. **Part 2** uses open source NGF and the **Gateway API Inference Extension** to route requests for Copperline's trip-planning assistant to the model server that is best placed to answer them. A normal Service can't do that, and NIC has no equivalent.
 
 ---
 
 # Part 1: NGINX Plus on NIC and NGF
 
-> **Not available yet.** The lab's NGINX Plus license (`~/plus/license.jwt`, see [docs/nginx-plus-lab.md](../../docs/nginx-plus-lab.md)) has expired, and NGINX Plus 1.31 refuses to start with an expired license (`nginx: [emerg] license expired`). Part 1 is added to this guide and rehearsed once the license is renewed. Part 2 doesn't need NGINX Plus.
+## 1. Concepts to Understand (10 Minutes)
+
+### 1.1 Where Plus Plugs In
+Both controllers can run NGINX Plus instead of open source NGINX. The control plane doesn't change; what it can **ask NGINX to do** does:
+
+| | NIC with Plus | NGF with Plus |
+| :--- | :--- | :--- |
+| Image | `private-registry.nginx.com/nginx-ic/nginx-plus-ingress:5.8.0` (controller and NGINX Plus in one image) | Control plane unchanged; the **data plane** image becomes `private-registry.nginx.com/nginx-gateway-fabric/nginx-plus:2.9.2` |
+| License | Secret → `controller.mgmt.licenseTokenSecretName` | Secret → `nginx.usage.secretName`; the control plane sends the JWT to each data plane over the agent connection, like a certificate |
+| Endpoint changes | Written to the upstream through the Plus API, **no reload** | Upstreams have a `state` file and no `server` lines; the agent updates them through the Plus API on a local socket, **no reload** |
+| Weight changes (canary) | Through the Plus API, no reload, with `enableWeightChangesDynamicReload` | A configuration change: **a reload** |
+| Plus API and dashboard | Port 8080 in the pod, read-only | Port 8765 in each data plane pod, read-only, `127.0.0.1` only (`nginxPlus.allowedAddresses` in NginxProxy to widen it) |
+| Two of them next to open source | Own IngressClass (`nginx-plus`) | Own GatewayClass **and controller name**, so the two control planes never both claim one Gateway; CRDs installed once (`--skip-crds`) |
+
+### 1.2 What Each One Exposes
+
+| Plus feature | NIC 5.8 (VirtualServer / Policy) | NGF 2.9 |
+| :--- | :--- | :--- |
+| Active health checks (`mandatory`, `persistent`, custom match) | VS upstream `healthCheck` | UpstreamSettingsPolicy `healthCheck.active` (on the **Service**) |
+| `least_time` load balancing | VS upstream `lb-method` | UpstreamSettingsPolicy `loadBalancingMethod` |
+| JWT validation and claim authorization | `jwt` Policy, `authorization` (5.8), `errorCode` | AuthenticationFilter `type: JWT`, `authorization.rules` |
+| OpenID Connect | `oidc` Policy | AuthenticationFilter `type: OIDC` |
+| Session persistence (`sticky cookie`) | VS upstream `sessionCookie` | Nothing in the standard-channel CRDs this lab installs, and no NGF policy |
+| `max_conns` and a queue | VS upstream `max-conns`, `queue` | No field |
+| Slow start | VS upstream `slow-start` | No field |
+| WAF (F5 WAF for NGINX) | `waf` Policy | WAFPolicy |
+| Live dashboard and metrics | Yes | Yes, per data plane pod |
+
+Policies are read per Gateway. A Plus-only field in a policy that also applies to an **open source** Gateway makes that Gateway reject the whole policy. The Plus Gateway applies it.
+
+<details>
+<summary>NGF moved endpoint updates to the Plus API but still reloads for a weight change. Why does that matter for Copperline's canary?</summary>
+
+A canary is typically moved in steps (10%, 25%, 50%, 100%), each one a configuration change. With NGF Plus, each step is a reload: new workers, old ones draining, long-lived connections (WebSockets, gRPC streams like the tracker's `Follow`) held by old workers until they finish. With NIC Plus and `enableWeightChangesDynamicReload`, the weights change in place. Endpoint churn, which happens far more often (scaling, rollouts, node changes), causes no reloads on either.
+</details>
+
+---
+
+## 2. Setup (5 Minutes)
+Part 1 adds two controllers next to the open source ones. Start from a reset lab:
+```bash
+# host, any directory
+cd /srv/nginx-journey/sprints/sprint-9/lab
+./lab.sh reset
+./lab.sh plus up
+source helpers.sh
+```
+`./lab.sh plus up` (about a minute) reads `~/plus/license.jwt` ([docs/nginx-plus-lab.md](../../docs/nginx-plus-lab.md)), stores it in each new namespace as a license Secret and as a registry pull Secret, then installs:
+
+| Release | Namespace | Class | Host ports | Values |
+| :--- | :--- | :--- | :--- | :--- |
+| `nicplus` | `nginx-plus` | IngressClass `nginx-plus` | 8105 / 8106 | `lab/plus/nic-plus-values.yaml` |
+| `ngfplus` | `nginx-gateway-plus` | GatewayClass `nginx-plus` | 8107 / 8108 (NodePorts 30107/30108 for listeners 80/443) | `lab/plus/ngf-plus-values.yaml` |
+
+The helpers `who`, `load`, `burst` and `timed` take `gwplus` or `nicplus`. `gp`/`gpc` and `ip`/`ipc` are `g`/`gc` for the two Plus controllers.
+
+---
+
+## 3. Activities (45 Minutes)
+
+### Activity 3.1: Two More Controllers (6 min)
+```bash
+# host, lab/
+cat plus/ngf-plus-values.yaml
+kubectl get gatewayclass,ingressclass
+kubectl -n nginx-gateway-plus get pods
+```
+Two GatewayClasses with two controller names, two IngressClasses. The platform team's Plus Gateway, with the transit route for `/`:
+```yaml
+# file: lab/work/sq1-base.yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: copperline-plus
+  namespace: edge
+spec:
+  gatewayClassName: nginx-plus
+  listeners:
+  - name: https
+    protocol: HTTPS
+    port: 443
+    hostname: "*.copperline.test"
+    tls:
+      certificateRefs:
+      - {kind: Secret, name: copperline-tls, namespace: certs}
+    allowedRoutes:
+      namespaces:
+        from: Selector
+        selector:
+          matchExpressions:
+          - {key: kubernetes.io/metadata.name, operator: In, values: [transit]}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: ReferenceGrant
+metadata:
+  name: edge-gateways-read-copperline-tls
+  namespace: certs
+spec:
+  from:
+  - {group: gateway.networking.k8s.io, kind: Gateway, namespace: edge}
+  to:
+  - {group: "", kind: Secret, name: copperline-tls}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: transit-plus
+  namespace: transit
+spec:
+  parentRefs:
+  - {name: copperline-plus, namespace: edge}
+  hostnames: ["transit.copperline.test"]
+  rules:
+  - backendRefs:
+    - {name: web, port: 80}
+```
+```bash
+# host, lab/
+kubectl apply -f work/sq1-base.yaml
+kubectl -n edge rollout status deploy/copperline-plus-nginx-plus
+until [ "$(gpc /)" = 200 ]; do sleep 2; done; gpc /
+kubectl -n edge get deploy,svc,secret
+kubectl -n edge exec deploy/copperline-plus-nginx-plus -c nginx -- nginx -v
+kubectl -n edge logs deploy/copperline-plus-nginx-plus -c nginx | grep -m1 'license accepted'
+./lab.sh plus conf gw main-includes/mgmt.conf
+```
+The data plane is named after the Gateway **and** its class (`copperline-plus-nginx-plus`), its Service has only port 443, and it runs NGINX Plus R37. The pod is `Ready` a few seconds before its first configuration arrives (Day 1's lesson again), hence the `until` loop.
+
+<details>
+<summary>Look at the Secrets in <code>edge</code>. Where does the license live now, and who can read it?</summary>
+
+NGF copied the license Secret and the registry Secret into the **Gateway's** namespace (`copperline-plus-nginx-plus-nplus-license`, `...-regcred`), mounts the license at `/etc/nginx/license.jwt` for NGINX Plus to start, and the agent writes it again under `/etc/nginx/secrets/` (referenced from the `mgmt` block). Every namespace that holds a Plus Gateway holds a copy of the license JWT, which is also the registry credential. Whoever can read Secrets in `edge` can read it. NIC Plus keeps its copy in its own namespace, `nginx-plus`. Keep Plus Gateways in namespaces only the platform team can read.
+</details>
+
+The NIC Plus side, as one VirtualServer (it needs its own copy of the certificate in `transit`, Day 2):
+```bash
+# host, lab/
+kubectl -n transit create secret tls copperline-tls --cert=certs/copperline.crt --key=certs/copperline.key
+```
+```yaml
+# file: lab/work/sq1-nic-vs.yaml
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServer
+metadata:
+  name: transit-plus
+  namespace: transit
+spec:
+  ingressClassName: nginx-plus
+  host: transit.copperline.test
+  tls:
+    secret: copperline-tls
+  upstreams:
+  - {name: web, service: web, port: 80}
+  - {name: arrivals, service: arrivals, port: 80}
+  - {name: arrivals-v2, service: arrivals-v2, port: 80}
+  routes:
+  - path: /
+    action: {pass: web}
+  - path: /arrivals
+    splits:
+    - {weight: 90, action: {pass: arrivals}}
+    - {weight: 10, action: {pass: arrivals-v2}}
+```
+And the same arrivals canary on the NGF Plus Gateway:
+```yaml
+# file: lab/work/sq1-arrivals.yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: arrivals-plus
+  namespace: transit
+spec:
+  parentRefs:
+  - {name: copperline-plus, namespace: edge}
+  hostnames: ["transit.copperline.test"]
+  rules:
+  - matches:
+    - path: {type: PathPrefix, value: /arrivals}
+    backendRefs:
+    - {name: arrivals, port: 80, weight: 90}
+    - {name: arrivals-v2, port: 80, weight: 10}
+```
+```bash
+# host, lab/
+kubectl apply -f work/sq1-nic-vs.yaml -f work/sq1-arrivals.yaml; sleep 5
+kubectl -n transit get vs transit-plus
+for v in gwplus nicplus; do echo "$v: $(who $v 100 /arrivals | awk '{c[$3]+=$1} END {for (k in c) printf "%s=%d ", k, c[k]}')"; done
+```
+
+### Activity 3.2: Reloads You Don't Need (8 min)
+```bash
+# host, lab/
+./lab.sh plus conf gw http.conf | sed -n '/^upstream transit_arrivals_80/,/^}/p' | grep -v '^\s*$'
+kubectl -n edge exec deploy/copperline-plus-nginx-plus -c nginx -- sh -c 'ls /var/lib/nginx/state; cat /var/lib/nginx/state/transit_arrivals_80.conf'
+./lab.sh plus conf gw plus-api.conf
+```
+NGF Plus's arrivals upstream has **no `server` lines**, only `state /var/lib/nginx/state/transit_arrivals_80.conf`: the pod IPs are in that file, written through the Plus API on a local socket (`api write=on`). The API on port 8765 is read-only and only answers `127.0.0.1`.
+
+Scale arrivals out and in, then change the canary to 50/50 on both:
+```bash
+# host, lab/
+preloads
+kubectl -n transit scale deploy arrivals-v1 --replicas=5; kubectl -n transit rollout status deploy arrivals-v1; sleep 5; preloads
+kubectl -n transit scale deploy arrivals-v1 --replicas=3; sleep 10; preloads
+sed -i 's/weight: 90/weight: 50/; s/weight: 10/weight: 50/' work/sq1-nic-vs.yaml work/sq1-arrivals.yaml
+kubectl apply -f work/sq1-nic-vs.yaml -f work/sq1-arrivals.yaml; sleep 8; preloads
+for v in gwplus nicplus; do echo "$v: $(who $v 100 /arrivals | awk '{c[$3]+=$1} END {for (k in c) printf "%s=%d ", k, c[k]}')"; done
+./lab.sh plus logs gw 400 | grep 'updated HTTP Upstreams' | tail -2 | cut -c1-140
+```
+<details>
+<summary>Which of the three changes reloaded which controller? Compare with Day 1 Activity 3.7.</summary>
+
+Scaling out and in: **no reloads on either** Plus controller (NIC Plus `endpoints` stays at 0; NGF Plus's config-apply count stays put while "Successfully updated HTTP Upstreams" goes up). On Day 1, the open source versions of both reloaded for every endpoint change. The weight change: NIC Plus **no reload** (`lab/plus/nic-plus-values.yaml` sets `enableWeightChangesDynamicReload: true`, so the split weights change through the API), NGF Plus **one config apply**, a reload. NGF's weights are a `split_clients` block in the configuration, not upstream state.
+</details>
+
+Set the canary back to 90/10:
+```bash
+# host, lab/
+sed -i -E 's/(name: arrivals, port: 80, weight: )50/\190/; s/(name: arrivals-v2, port: 80, weight: )50/\110/; s/weight: 50(, action: \{pass: arrivals\})/weight: 90\1/; s/weight: 50(, action: \{pass: arrivals-v2\})/weight: 10\1/' work/sq1-nic-vs.yaml work/sq1-arrivals.yaml
+grep -h weight work/sq1-nic-vs.yaml work/sq1-arrivals.yaml
+kubectl apply -f work/sq1-nic-vs.yaml -f work/sq1-arrivals.yaml
+```
+
+### Activity 3.3: Active Health Checks, and a Policy Two Gateways Read (10 min)
+On NGF, health checks belong to the **Service** (UpstreamSettingsPolicy). `pod-fail` makes one pod answer 500 to everything except `/healthz`, so check a real path:
+```yaml
+# file: lab/work/sq1-health.yaml
+apiVersion: gateway.nginx.org/v1alpha1
+kind: UpstreamSettingsPolicy
+metadata:
+  name: arrivals-active-health
+  namespace: transit
+spec:
+  targetRefs:
+  - {group: core, kind: Service, name: arrivals}
+  healthCheck:
+    active:
+      path: /arrivals/health
+      interval: 2s
+      fails: 1
+      passes: 2
+      mandatory: true          # a new pod gets traffic only after it has passed
+      persistent: true         # ...unless it was healthy before a reload
+```
+On NIC Plus, the same check is part of the upstream. In `lab/work/sq1-nic-vs.yaml`, replace the line `- {name: arrivals, service: arrivals, port: 80}` with:
+```yaml
+# file: lab/work/sq1-nic-vs.yaml, in spec.upstreams
+  - name: arrivals
+    service: arrivals
+    port: 80
+    healthCheck:
+      enable: true
+      path: /arrivals/health
+      interval: 2s
+      fails: 1
+      passes: 2
+      mandatory: true
+      persistent: true
+```
+```bash
+# host, lab/
+kubectl apply -f work/sq1-health.yaml -f work/sq1-nic-vs.yaml
+st upstreamsettingspolicy arrivals-active-health -n transit; kubectl -n transit get vs transit-plus
+./lab.sh plus conf gw http.conf | grep -E '@hc-|health_check'
+./lab.sh plus conf nic vs_transit_transit-plus.conf | grep health_check
+pod-fail arrivals on v1; sleep 6
+B=$(pod-stats arrivals v1 | jq .served)
+for v in gwplus nicplus; do echo "$v: $(for i in $(seq 60); do curl -s -o /dev/null -w '%{http_code}\n' --resolve $S9_HOST:$(_s9port $v):127.0.0.1 --cacert $S9_CA https://$S9_HOST:$(_s9port $v)/arrivals; done | sort | uniq -c | tr '\n' ' ')"; done
+echo "the broken pod answered $(( $(pod-stats arrivals v1 | jq .served) - B )) requests (health checks included)"
+./lab.sh plus api
+papi gw /http/upstreams/transit_arrivals_80 | jq -c '.peers[] | {server, state, health_checks}'
+papi nic /http/upstreams | jq -c '.["vs_transit_transit-plus_arrivals"].peers[] | {server, state}'
+pod-fail arrivals off v1
+```
+All `200` through both (the 10% going to v2 included), and the broken pod saw only health checks: it was `unhealthy` before any client reached it. Compare Day 3 Activity 3.6, where open source NGF needed a snippet (`http_500`) to **retry** after a client request had already failed once. The NGF health check runs from its own internal location (`location @hc-transit_arrivals_80`), not from the route's.
+
+Now the open source Gateway serves arrivals too, and reads the same Service policy:
+```yaml
+# file: lab/work/sq1-oss.yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: copperline
+  namespace: edge
+spec:
+  gatewayClassName: nginx
+  listeners:
+  - name: https
+    protocol: HTTPS
+    port: 443
+    hostname: "*.copperline.test"
+    tls:
+      certificateRefs:
+      - {kind: Secret, name: copperline-tls, namespace: certs}
+    allowedRoutes:
+      namespaces:
+        from: Selector
+        selector:
+          matchExpressions:
+          - {key: kubernetes.io/metadata.name, operator: In, values: [transit]}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: arrivals-oss
+  namespace: transit
+spec:
+  parentRefs:
+  - {name: copperline, namespace: edge}
+  hostnames: ["transit.copperline.test"]
+  rules:
+  - backendRefs:
+    - {name: arrivals, port: 80}
+```
+```bash
+# host, lab/
+kubectl apply -f work/sq1-oss.yaml; kubectl -n edge rollout status deploy/copperline-nginx
+st upstreamsettingspolicy arrivals-active-health -n transit
+kubectl -n transit patch upstreamsettingspolicy arrivals-active-health --type=merge -p '{"spec":{"loadBalancingMethod":"least_time header"}}'
+sleep 5; ./lab.sh plus conf gw http.conf | grep -A1 '^upstream transit_arrivals_80'
+gc /arrivals
+```
+<details>
+<summary>One policy, two ancestors, two answers. What does the open source Gateway do with it, and what's the risk?</summary>
+
+The Plus Gateway: `Accepted=True`, and it now uses `least_time header` too. The open source Gateway: `Accepted=False Invalid: spec.healthCheck.active: Forbidden: active health checks are only supported with NGINX Plus`, and it ignores the **whole** policy, passive health and load-balancing method included. Traffic through it still works (`gc /arrivals` is `200`), but none of the policy applies there. When open source and Plus Gateways share a Service, read the policy's status per ancestor, or keep Plus-only settings on Services that only the Plus Gateway uses.
+</details>
+
+```bash
+# host, lab/
+kubectl delete -f work/sq1-oss.yaml
+```
+
+### Activity 3.4: A Health Check Isn't a Readiness Probe (6 min)
+`arrivals-v1` still has no readiness probe and no `preStop` (Sprint 8's starter spec). With `mandatory` health checks, new pods only get traffic after passing. Is that enough for a clean rollout?
+```bash
+# host, lab/
+( load gwplus 35 3 '/arrivals/slow/x?ms=200' -X POST -d trip=42 --http1.1 > work/sq1-gw.txt ) &
+( load nicplus 35 3 '/arrivals/slow/x?ms=200' -X POST -d trip=42 --http1.1 > work/sq1-nic.txt ) &
+sleep 2; kubectl -n transit rollout restart deploy arrivals-v1; kubectl -n transit rollout status deploy arrivals-v1; wait
+cat work/sq1-gw.txt work/sq1-nic.txt
+```
+<details>
+<summary>Hundreds of <code>502</code>s on both. Why didn't <code>mandatory</code> save the rollout?</summary>
+
+Kubernetes decides the rollout's pace from **readiness**, and without a probe each new pod is "ready" the moment its container starts. Kubernetes then terminates an old pod, and the next, while NGINX still holds the new pods in their mandatory check (`passes: 2` × 2 s, after an app that needs 3 s to start). Soon no old pod is left and no new one has passed: "no live upstreams", `502`. The health check is NGINX's opinion; Kubernetes can't see it. Zero downtime still needs a readiness probe and a `preStop` sleep in the pod spec, as in Sprint 8 Day 3.
+</details>
+
+```bash
+# host, lab/
+kubectl apply -f solution/arrivals-v1.yaml; kubectl -n transit rollout status deploy arrivals-v1; sleep 8
+( load gwplus 35 3 '/arrivals/slow/x?ms=200' -X POST -d trip=42 --http1.1 > work/sq1-gw.txt ) &
+( load nicplus 35 3 '/arrivals/slow/x?ms=200' -X POST -d trip=42 --http1.1 > work/sq1-nic.txt ) &
+sleep 2; kubectl -n transit rollout restart deploy arrivals-v1; kubectl -n transit rollout status deploy arrivals-v1; wait
+cat work/sq1-gw.txt work/sq1-nic.txt
+```
+With the probe and `preStop`: every request `200` on both.
+
+### Activity 3.5: Dispatchers by Token Claim (9 min)
+Dispatchers carry `roles: [dispatcher]` in a JWT signed with the lab's key (`lab/secrets/jwt.key`, HS256). Each controller wants the key in its own Secret format:
+```bash
+# host, lab/
+python3 tools.py jwk | jq .
+kubectl -n transit create secret generic copperline-jwks --from-literal=auth="$(python3 tools.py jwk)"
+kubectl -n transit create secret generic copperline-jwk --type=nginx.org/jwk --from-literal=jwk="$(python3 tools.py jwk)"
+decode "$(token alice gold dispatcher,staff)" | jq -c .claims
+```
+NGF Plus: an AuthenticationFilter of type JWT on the dispatch rule:
+```yaml
+# file: lab/work/sq1-dispatch-gw.yaml
+apiVersion: gateway.nginx.org/v1alpha1
+kind: AuthenticationFilter
+metadata:
+  name: dispatchers-jwt
+  namespace: transit
+spec:
+  type: JWT
+  jwt:
+    realm: Copperline Dispatch
+    source: File
+    file:
+      secretRef: {name: copperline-jwks}   # Opaque Secret, the JWKS under the key "auth"
+    authorization:
+      rules:
+      - claims:
+        - name: roles
+          values: [dispatcher]
+        - name: sub
+          match: Regex
+          values: [".+"]
+          proxySetHeader: X-User         # the token's sub, sent to the app as X-User
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: dispatch-plus
+  namespace: transit
+spec:
+  parentRefs:
+  - {name: copperline-plus, namespace: edge}
+  hostnames: ["transit.copperline.test"]
+  rules:
+  - matches:
+    - path: {type: PathPrefix, value: /dispatch}
+    filters:
+    - type: ExtensionRef
+      extensionRef: {group: gateway.nginx.org, kind: AuthenticationFilter, name: dispatchers-jwt}
+    backendRefs:
+    - {name: dispatch, port: 80}
+```
+```bash
+# host, lab/
+kubectl apply -f work/sq1-dispatch-gw.yaml; sleep 5
+st authenticationfilter dispatchers-jwt -n transit
+echo "no token $(gpc /dispatch/board)  rider $(gpc /dispatch/board -H "Authorization: Bearer $(token carol free rider)")  dispatcher $(gpc /dispatch/board -H "Authorization: Bearer $(token alice gold dispatcher,staff)")"
+kubectl -n transit get authenticationfilter dispatchers-jwt -o jsonpath='{.spec.jwt.authorization}{"\n"}'
+./lab.sh plus conf gw | grep require
+```
+<details>
+<summary>The rider, with a valid token but no <code>dispatcher</code> role, got in. Read the stored object and the include file's name. What happened, and what's the fix?</summary>
+
+The rule's `require` defaulted to **`Any`** (the stored object shows `"require":"Any"` inside the rule, and the include is `..._rule_0_require_any.conf`): a token passes if **any one** claim in the rule matches, and every token has a `sub`. Add `require: All` to the rule (`- require: All` with `claims:` under it), so both claims must match. The top-level `authorization.require` combines **rules**, not the claims inside one. A default that turns two conditions into "either" is worth a test in any pipeline that changes these filters.
+</details>
+
+Fix it: in `lab/work/sq1-dispatch-gw.yaml`, change `      - claims:` to `      - require: All` followed by `        claims:` on the next line (same indentation as `require`), and apply. Then NIC Plus, with 5.8's claim authorization:
+```yaml
+# file: lab/work/sq1-dispatch-nic.yaml
+apiVersion: k8s.nginx.org/v1
+kind: Policy
+metadata:
+  name: dispatchers-jwt
+  namespace: transit
+spec:
+  ingressClassName: nginx-plus
+  jwt:
+    realm: Copperline Dispatch
+    secret: copperline-jwk                # type nginx.org/jwk, the JWKS under the key "jwk"
+    authorization:
+      errorCode: 403
+      rules:
+      - require: All
+        claims:
+        - name: roles
+          match: Contains
+          values: [dispatcher]
+        - name: sub
+          match: Present
+          proxySetHeader: X-User
+```
+In `lab/work/sq1-nic-vs.yaml`, add `- {name: dispatch, service: dispatch, port: 80}` to `spec.upstreams`, and at the end of `spec.routes`:
+```yaml
+# file: lab/work/sq1-nic-vs.yaml, at the end of spec.routes
+  - path: /dispatch
+    policies:
+    - name: dispatchers-jwt
+    action: {pass: dispatch}
+```
+```bash
+# host, lab/
+kubectl apply -f work/sq1-dispatch-gw.yaml -f work/sq1-dispatch-nic.yaml -f work/sq1-nic-vs.yaml
+kubectl -n transit get vs transit-plus; kubectl -n transit get policy dispatchers-jwt
+for v in gwplus nicplus; do c() { curl -s -o /dev/null -w '%{http_code}' --resolve $S9_HOST:$(_s9port $v):127.0.0.1 --cacert $S9_CA "$@" https://$S9_HOST:$(_s9port $v)/dispatch/board; }
+  echo "$v: no token $(c)  rider $(c -H "Authorization: Bearer $(token carol free rider)")  dispatcher $(c -H "Authorization: Bearer $(token alice gold dispatcher,staff)")  forged $(c -H "Authorization: Bearer $(token alice gold dispatcher | sed 's/.$/x/')")"; done
+gp /dispatch/board -H "Authorization: Bearer $(token alice gold dispatcher)" -H 'X-User: mallory' | jq -r '.headers."X-User"'
+ip /dispatch/board -H "Authorization: Bearer $(token alice gold dispatcher)" -H 'X-User: mallory' | jq -r '.headers."X-User"'
+```
+Both: no token `401`, forged `401`, dispatcher `200`, `X-User: alice` (not the `mallory` the client sent). The rider: **`401` on NGF, `403` on NIC**. NIC's `errorCode` separates "who are you?" from "you may not"; NGF's filter answers `401` for both.
+
+### Activity 3.6: What Only NIC Plus Has (5 min)
+In `lab/work/sq1-nic-vs.yaml`, add to the `arrivals` upstream (after `persistent: true`, at the indentation of `healthCheck`):
+```yaml
+# file: lab/work/sq1-nic-vs.yaml, in the arrivals upstream
+    sessionCookie:
+      enable: true
+      name: copperline_route       # letters, digits and _ only: a dash makes the VirtualServer Invalid
+      expires: 1h
+    max-conns: 2
+    queue:
+      size: 20
+      timeout: 10s
+```
+```bash
+# host, lab/
+kubectl apply -f work/sq1-nic-vs.yaml; sleep 3; kubectl -n transit get vs transit-plus
+./lab.sh plus conf nic vs_transit_transit-plus.conf | sed -n '/upstream vs_transit_transit-plus_arrivals {/,/}/p'
+: > work/jar.txt; echo "with the cookie: $(who nicplus 8 /arrivals -c work/jar.txt -b work/jar.txt | tr -s ' ' | tr '\n' ' ')"
+echo "without:         $(who nicplus 8 /arrivals | tr -s ' ' | tr '\n' ' ')"
+for v in nicplus gwplus; do S=$(date +%s); echo "$v, 15 parallel 2-second requests: $(burst $v 15 '/arrivals/slow/q?ms=2000' | tr -s ' ' | tr '\n' ' ') in $(( $(date +%s) - S )) s"; done
+```
+<details>
+<summary>NIC Plus took 6–7 s for the 15 slow requests, NGF Plus 2 s, all <code>200</code>. Which is better? And why did the cookie keep most, but not all, answers on one pod?</summary>
+
+NIC Plus let at most 2 requests per pod (6 in all) reach the arrivals pods at once and **queued** the rest in NGINX, so they arrived in waves. NGF Plus sent all 15 at once. For an app that falls over at 3 concurrent requests per pod, the queue is the difference between slower answers and errors; for this app, which handles concurrency fine, it only added latency. `sticky cookie` kept the client's v1 answers on one pod. The canary split is decided first, so about 1 in 10 still went to v2: the cookie belongs to the v1 upstream and only pins the pod inside it. NGF has no session persistence field in this lab's CRDs. Neither does NGF have `slow-start` (Sprint 8's side quest showed NIC's, and that it's disabled under `random two least_conn`).
+</details>
+
+### Activity 3.7: Two Dashboards (3 min)
+`./lab.sh plus api` (run in Activity 3.3) forwards NIC Plus's API to `127.0.0.1:8085` and NGF Plus's to `127.0.0.1:8109`. From a workstation, tunnel them (`ssh -L 8085:127.0.0.1:8085 -L 8109:127.0.0.1:8109 <lab-host>`) and open `/dashboard.html` on each.
+```bash
+# host, lab/
+papi gw /http/server_zones | jq 'keys'; papi nic /http/server_zones | jq 'keys'
+curl -s -o /dev/null -w 'NGF Plus write: %{http_code}\n' -X DELETE http://127.0.0.1:8109/api/9/http/upstreams/transit_arrivals_80/servers/0
+./lab.sh plus api-stop
+```
+Both expose zones per host and upstreams per Service (NGF names them `<namespace>_<service>_<port>`, NIC `vs_<namespace>_<vs>_<upstream>`). Writes are refused (`405`): on NGF only the agent writes, through the socket.
+
+When you're done:
+```bash
+# host, lab/
+./lab.sh plus down          # both Plus controllers, their Gateway and namespaces; the open source lab keeps running
+```
+
+---
+
+## 4. Part 1 Takeaways
+* Both controllers apply endpoint changes through the Plus API without reloads. NIC Plus also changes split weights without a reload; NGF Plus reloads for them.
+* NGF puts Plus features where its open source features are: active health checks and `least_time` on the Service (UpstreamSettingsPolicy), JWT and OIDC in an AuthenticationFilter. NIC puts them on the VirtualServer upstream and in Policies, and adds what NGF doesn't have: sticky sessions, `max-conns` with a queue, slow start, and `403` for a valid token without the right claims.
+* A Plus-only field makes an open source Gateway reject the whole policy. Read status per ancestor when Gateways share Services.
+* Active health checks keep broken pods away from clients before they fail a request, but they don't replace readiness probes: Kubernetes paces rollouts by readiness only.
+* JWT claim rules on NGF default to `Any` within a rule. Say `require: All` when you mean it.
 
 ---
 

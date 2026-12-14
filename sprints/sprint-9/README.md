@@ -14,7 +14,7 @@
 | **1** | Gateway API and NGF next to NIC | What Ingress couldn't say, the resources and their owners, CRDs and channels, NGF's control plane / data plane split vs NIC's one pod, status conditions vs STATE, translation differences | Installing the CRDs and NGF, a Gateway and the NGINX it creates, who can read Secrets, the same routes as HTTPRoute and Ingress, the generated configs and headers, broken routes on both, reloads, a new listener port, the control plane going away | [`day_01.md`](day_01.md) |
 | **2** | Routes, teams and certificates | Matching and precedence vs VirtualServer, filters vs actions, ownership by namespace (`allowedRoutes`, `allowedListeners`, ReferenceGrant), TLS on the Gateway, gRPC | A Gateway that picks its tenants, a certificate from another namespace, HTTP → HTTPS, the canary both ways, a team that overreaches (and NIC's answer), ListenerSet, a cross-namespace backend, GRPCRoute vs a gRPC VirtualServer | [`day_02.md`](day_02.md) |
 | **3** | Policies, gaps and the sprint lab | Policy attachment and inheritance, NGF's policy catalog next to NIC's, unsupported standard fields, the same NGINX traps | Body sizes inherited, a rate limit, Basic sign-in, `timeouts` that NGF ignores, the 15-second timeout again, SnippetsFilter, the half-broken pod, a rollout vs a long `failTimeout`, **build Copperline's edge**, `test_sprint09.sh` | [`day_03.md`](day_03.md) |
-| **Side quest** | NGINX Plus on both; the Inference Extension | Part 1: what Plus adds to NIC and to NGF. Part 2: InferencePool, the endpoint picker, fail-open | Part 1: pending a renewed license. Part 2: a model pool behind an endpoint picker, prefix affinity vs a plain Service, an unknown model refused, the picker going away | [`day_03_enterprise.md`](day_03_enterprise.md) |
+| **Side quest** | NGINX Plus on both; the Inference Extension | Part 1: what Plus adds to NIC and to NGF. Part 2: InferencePool, the endpoint picker, fail-open | Part 1: a Plus Gateway and a Plus VirtualServer side by side, endpoint and weight changes without reloads, active health checks (and an open source Gateway rejecting the same policy), a rollout they can't save, JWT claims on both, sticky sessions and a queue on NIC only. Part 2: a model pool behind an endpoint picker, prefix affinity vs a plain Service, an unknown model refused, the picker going away | [`day_03_enterprise.md`](day_03_enterprise.md) |
 
 ---
 
@@ -27,7 +27,9 @@ The lab is a **kind** cluster named `s9`: one control-plane node and two workers
 | 8081–8099 | Earlier sprints (reserved) |
 | **8101** / **8102** | NGINX Gateway Fabric: the `edge/copperline` Gateway's listeners on ports 80 / 443 (NodePorts 30101 / 30102, mapped through the GatewayClass's NginxProxy) |
 | **8103** / **8104** | F5 NGINX Ingress Controller (open source), HTTP / HTTPS (NodePorts 30103 / 30104) |
-| 8105–8108 | Reserved for the side quest's NGINX Plus controllers |
+| **8105** / **8106** | Side quest Part 1: NIC with NGINX Plus, HTTP / HTTPS (NodePorts 30105 / 30106) |
+| **8107** / **8108** | Side quest Part 1: NGF with NGINX Plus, the `edge/copperline-plus` Gateway's listeners 80 / 443 (NodePorts 30107 / 30108) |
+| 127.0.0.1:8085 / 8109 | Side quest Part 1, after `./lab.sh plus api`: the read-only NGINX Plus API and dashboard of NIC Plus / of the `copperline-plus` data plane |
 | random 127.0.0.1 port | The Kubernetes API server (kubectl's context `kind-s9`) |
 
 | Namespace | What's in it |
@@ -38,6 +40,7 @@ The lab is a **kind** cluster named `s9`: one control-plane node and two workers
 | `certs` | The security team's Secret `copperline-tls` |
 | `nginx-gateway` | NGF's control plane (Helm release `ngf`, values `lab/ngf-values.yaml`, GatewayClass `nginx`) |
 | `nginx-ingress` | NIC 5.8.0 (Helm release `nic`, values `lab/nic-values.yaml`, IngressClass `nginx`, HTTP/2 on) |
+| `nginx-plus`, `nginx-gateway-plus` | Side quest Part 1 only: NIC with NGINX Plus (release `nicplus`, IngressClass `nginx-plus`) and NGF with NGINX Plus (release `ngfplus`, GatewayClass `nginx-plus`); values in `lab/plus/`, license and pull Secrets from `~/plus/license.jwt` |
 | `assist` | Side quest Part 2 only: three model server simulators, the InferencePool and its endpoint picker |
 
 The web apps are Sprint 8's Python program (`lab/app.py`): JSON naming the app, version, pod and node, and the headers received; switchable to answer 500 or fail readiness. The tracker (`lab/tracker/`) serves `copperline.tracker.v1.Tracker` (`Locate`, and `Follow`, a server stream) with health checks and server reflection.
@@ -58,6 +61,7 @@ source helpers.sh            # in every new terminal
 **`lab.sh`**
 * `up [--no-ngf]`, `check`, `crds`, `ngf`, `nic`, `reset`, `down`, `kubeconfig`, `pki`.
 * `conf [FILE|DIR/FILE|-T] [NS/GW]`: what NGF's agent wrote into the Gateway's data plane pod. `iconf`: NIC's `conf.d`. `reloads`: NGF config applies (from the data plane log: NGF has no reload metric) and NIC's reload counters. `logs gw|ngf|nic`.
+* `plus up|down|api|api-stop|reloads|conf nic|gw [FILE]|logs nic|gw|ngf [N]`: side quest Part 1 (needs `~/plus/license.jwt`, see [docs/nginx-plus-lab.md](../../docs/nginx-plus-lab.md)).
 * `assist up|down`: side quest Part 2.
 
 **`helpers.sh`** (all run on the host; `s9help` lists them)
@@ -65,9 +69,10 @@ source helpers.sh            # in every new terminal
 * NIC: `i`, `ih`, `ic` (8104), `ihttp HOST PATH` (8103).
 * Either (`gw` or `nic` first): `who`, `hwho`, `load`, `burst`, `timed`, `grpc` (grpcurl with reflection), `grpcp` (with `lab/tracker/tracker.proto`).
 * Cluster and status: `incluster`, `pod-fail` / `pod-unready APP on|off`, `pod-stats`, `st KIND NAME -n NS` (status conditions, one per line), `nconf`, `iconf`, `reloads`, `glogs`, `ngflogs`, `niclogs`.
-* Side quest: `ask MODEL "PROMPT"`.
+* Side quest Part 1: `gwplus` and `nicplus` work wherever `gw`/`nic` do; `gp`, `gpc` (8108), `ip`, `ipc` (8106); `token SUB TIER [ROLES]` and `decode TOKEN` (lab JWTs, `lab/tools.py`); `papi gw|nic /PATH` (Plus API); `preloads`.
+* Side quest Part 2: `ask MODEL "PROMPT"`.
 
-> **Version notes (verified with NGINX Gateway Fabric 2.9.2, NGINX Agent 3.13, nginx 1.31.11; Gateway API v1.7.0 standard channel; F5 NGINX Ingress Controller 5.8.0 / nginx 1.31.9; Kubernetes 1.37.0 on kind 0.33.0; Inference Extension CRDs v1.6.2, llm-d router chart v0.11.0, llm-d-inference-sim v1.0.0):**
+> **Version notes (verified with NGINX Gateway Fabric 2.9.2, NGINX Agent 3.13, nginx 1.31.11; Gateway API v1.7.0 standard channel; F5 NGINX Ingress Controller 5.8.0 / nginx 1.31.9; Kubernetes 1.37.0 on kind 0.33.0; NGF with NGINX Plus R37.3.2 / nginx 1.31.8 and NIC 5.8.0 with NGINX Plus (side quest Part 1); Inference Extension CRDs v1.6.2, llm-d router chart v0.11.0, llm-d-inference-sim v1.0.0):**
 > * A Gateway is `Programmed=True` before its data plane pod is ready (about 25 s on first creation).
 > * Adding or removing a listener **port** replaces the data plane pod. A data plane pod started while the control plane is down serves nothing until the control plane is back (plus up to ~50 s of reconnect back-off).
 > * `PathPrefix /arrivals` doesn't match `/arrivalsboard` on NGF (it does on NIC). Exact header values are case-sensitive on NGF, case-insensitive on NIC.
@@ -182,7 +187,7 @@ All pools live in [`data/quizzes.json`](../../data/quizzes.json). Each day has 2
 * **Day 1:** the resource model and roles, CRDs and channels, NGF's architecture vs NIC's, RBAC on Secrets, conditions, translation differences, reloads, listener ports, control plane outages.
 * **Day 2:** matches and precedence, case sensitivity and cookies, filters, redirects, `allowedRoutes`/`allowedListeners`/ReferenceGrant, overreaching routes vs VirtualServerRoute, TLS on listeners, ListenerSet, GRPCRoute.
 * **Day 3:** policy attachment and inheritance, NGF's policies vs NIC's, `UnsupportedField`, ProxySettingsPolicy and the per-try timeout, SnippetsFilter, UpstreamSettingsPolicy, the half-broken pod, rollouts.
-* **Enterprise:** InferencePool, the endpoint picker, prefix affinity, fail-open/fail-close, NGF's inference directives (NGINX Plus questions are added with Part 1).
+* **Enterprise:** InferencePool, the endpoint picker, prefix affinity, fail-open/fail-close, NGF's inference directives; Part 1: reloads on each Plus controller, a Plus-only policy on an open source Gateway, health checks vs readiness, JWT claim rules, NIC-only queueing, where the license and API live.
 
 ```bash
 # host

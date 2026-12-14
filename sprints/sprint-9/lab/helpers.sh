@@ -27,20 +27,29 @@ ih()  { local p=$1; shift; curl -s -o /dev/null -D - --resolve $S9_HOST:8104:127
 ic()  { local p=$1; shift; curl -s -o /dev/null -w '%{http_code}\n' --resolve $S9_HOST:8104:127.0.0.1 --cacert "$S9_CA" "$@" "https://$S9_HOST:8104$p"; }
 ihttp() { local h=$1 p=$2; shift 2; curl -s -i -H "Host: $h" "$@" "http://127.0.0.1:8103$p"; echo; }
 
-# who gw|nic N PATH [curl options]: N HTTPS requests through one controller; which app/version/pod answered
+# _s9port gw|nic|gwplus|nicplus [http]: the host port for that controller (HTTPS unless "http")
+_s9port() {
+  case "$1:${2:-https}" in
+    gw:http) echo 8101;; gw:https) echo 8102;; nic:http) echo 8103;; nic:https) echo 8104;;
+    nicplus:http) echo 8105;; nicplus:https) echo 8106;; gwplus:http) echo 8107;; gwplus:https) echo 8108;;
+    *) echo "use gw, nic, gwplus or nicplus" >&2; return 1;;
+  esac
+}
+# who gw|nic|gwplus|nicplus N PATH [curl options]: N HTTPS requests through one controller; which app/version/pod answered
 who() {
-  local via=$1 n=$2 p=$3 f=g; shift 3; [ "$via" = nic ] && f=i
-  for _ in $(seq "$n"); do $f "$p" "$@" | jq -r '"\(.app) \(.version) \(.pod)"' 2>/dev/null || echo "(not JSON)"; done | sort | uniq -c
+  local via=$1 n=$2 p=$3 port; shift 3; port=$(_s9port "$via") || return 1
+  for _ in $(seq "$n"); do curl -s --resolve $S9_HOST:$port:127.0.0.1 --cacert "$S9_CA" "$@" "https://$S9_HOST:$port$p" \
+    | jq -r '"\(.app) \(.version) \(.pod)"' 2>/dev/null || echo "(not JSON)"; done | sort | uniq -c
 }
 # hwho gw|nic N HOST PATH [curl options]: the same over plain HTTP with any Host header
 hwho() {
-  local via=$1 n=$2 h=$3 p=$4 port=8101; shift 4; [ "$via" = nic ] && port=8103
+  local via=$1 n=$2 h=$3 p=$4 port; shift 4; port=$(_s9port "$via" http) || return 1
   for _ in $(seq "$n"); do curl -s -H "Host: $h" "$@" "http://127.0.0.1:$port$p" | jq -r '"\(.app) \(.version) \(.pod)"' 2>/dev/null || echo "(not JSON)"; done | sort | uniq -c
 }
 # load gw|nic SECONDS WORKERS PATH [curl options]: steady HTTPS requests from WORKERS loops; counts status codes
 #   (curl-exit-N = no HTTP answer at all, e.g. 28 = timed out)
 load() {
-  local via=$1 dur=$2 w=$3 p=$4 port=8102; shift 4; [ "$via" = nic ] && port=8104
+  local via=$1 dur=$2 w=$3 p=$4 port; shift 4; port=$(_s9port "$via") || return 1
   local end=$(( $(date +%s) + dur ))
   for _ in $(seq "$w"); do
     ( while [ "$(date +%s)" -lt $end ]; do
@@ -51,12 +60,12 @@ load() {
 }
 # burst gw|nic N PATH: N requests at once; status counts
 burst() {
-  local via=$1 n=$2 p=$3 port=8102; [ "$via" = nic ] && port=8104
+  local via=$1 n=$2 p=$3 port; port=$(_s9port "$via") || return 1
   ( for _ in $(seq "$n"); do curl -s -o /dev/null -w '%{http_code}\n' --resolve $S9_HOST:$port:127.0.0.1 --cacert "$S9_CA" "https://$S9_HOST:$port$p" & done; wait ) | sort | uniq -c
 }
 # timed gw|nic PATH [curl options]: status code and total time of one HTTPS request
 timed() {
-  local via=$1 p=$2 port=8102; shift 2; [ "$via" = nic ] && port=8104
+  local via=$1 p=$2 port; shift 2; port=$(_s9port "$via") || return 1
   curl -s -o /dev/null -w '%{http_code} after %{time_total} s\n' --resolve $S9_HOST:$port:127.0.0.1 --cacert "$S9_CA" "$@" "https://$S9_HOST:$port$p"
 }
 
@@ -65,7 +74,7 @@ timed() {
 #   e.g. grpc gw -d '{"vehicle":"bus-42"}' copperline.tracker.v1.Tracker/Locate ; grpc gw list
 #   Uses server reflection unless you add -proto (helpers add -import-path for lab/tracker: grpcp).
 grpc() {
-  local via=$1 port=8102; shift; [ "$via" = nic ] && port=8104
+  local via=$1 port; shift; port=$(_s9port "$via") || return 1
   local args=("$@") last=${args[-1]}; unset 'args[-1]'
   docker run --rm --network host -v "$S9_CA:/c/ca.crt:ro" -v "$S9_LAB/tracker:/p:ro" $S9_GRPCURL_IMAGE \
     -max-time 10 -cacert /c/ca.crt -authority tracker.copperline.test "${args[@]}" "127.0.0.1:$port" $last
@@ -104,6 +113,20 @@ glogs()   { "$S9_LAB/lab.sh" logs gw "${1:-50}"; }    # Gateway Fabric data plan
 ngflogs() { "$S9_LAB/lab.sh" logs ngf "${1:-50}"; }   # Gateway Fabric control plane
 niclogs() { "$S9_LAB/lab.sh" logs nic "${1:-50}"; }   # NGINX Ingress Controller
 
+# --- Side quest Part 1: the controllers with NGINX Plus (after ./lab.sh plus up) ---
+# gp PATH / gpc PATH: HTTPS to Gateway Fabric with NGINX Plus (Gateway edge/copperline-plus), host 8108: body / status code
+gp()  { local p=$1; shift; curl -s --resolve $S9_HOST:8108:127.0.0.1 --cacert "$S9_CA" "$@" "https://$S9_HOST:8108$p"; }
+gpc() { local p=$1; shift; curl -s -o /dev/null -w '%{http_code}\n' --resolve $S9_HOST:8108:127.0.0.1 --cacert "$S9_CA" "$@" "https://$S9_HOST:8108$p"; }
+# ip PATH / ipc PATH: HTTPS to NGINX Ingress Controller with NGINX Plus (IngressClass nginx-plus), host 8106
+ip()  { local p=$1; shift; curl -s --resolve $S9_HOST:8106:127.0.0.1 --cacert "$S9_CA" "$@" "https://$S9_HOST:8106$p"; }
+ipc() { local p=$1; shift; curl -s -o /dev/null -w '%{http_code}\n' --resolve $S9_HOST:8106:127.0.0.1 --cacert "$S9_CA" "$@" "https://$S9_HOST:8106$p"; }
+# token SUB TIER [ROLES]: a lab JWT (HS256, lab/secrets/jwt.key, 1 h); decode TOKEN: its header and claims
+token()  { python3 "$S9_LAB/tools.py" token "$@"; }
+decode() { python3 "$S9_LAB/tools.py" decode "$1"; }
+# papi gw|nic /PATH: the read-only Plus API (after ./lab.sh plus api), e.g. papi gw /http/upstreams
+papi() { local port=8109; [ "$1" = nic ] && port=8085; curl -s "http://127.0.0.1:$port/api/9$2"; }
+preloads() { "$S9_LAB/lab.sh" plus reloads; }
+
 # --- Side quest Part 2: Ask Copperline (Inference Extension) on the edge Gateway's HTTP listener (8101) ---
 # ask MODEL "PROMPT": a completion request to assist.copperline.test (or $ASK_HOST); prints the pod that answered and the text
 ask() {
@@ -122,11 +145,13 @@ Gateway Fabric, Gateway edge/copperline (host 8101 HTTP / 8102 HTTPS), host tran
   ghttp HOST PATH  plain HTTP to :8101, any Host        gs HOST PATH  HTTPS to :8102 for any host name
 NGINX Ingress Controller (host 8103 HTTP / 8104 HTTPS):
   i PATH  ih PATH  ic PATH  ihttp HOST PATH
-Both (first argument gw or nic):
+Both (first argument gw or nic; gwplus or nicplus for side quest Part 1):
   who gw|nic N PATH      hwho gw|nic N HOST PATH      load gw|nic SECS WORKERS PATH      burst gw|nic N PATH
   timed gw|nic PATH      grpc gw|nic [opts] METHOD|list      grpcp gw|nic [opts] METHOD (uses tracker.proto)
 Cluster:  incluster URL   pod-fail APP on|off   pod-unready APP on|off   pod-stats APP
 Status and config:  st KIND NAME -n NS    nconf [FILE|-T]   iconf [FILE|-T]   reloads   glogs   ngflogs   niclogs
+Side quest Part 1 (gwplus 8107/8108, nicplus 8105/8106 also work with who/load/burst/timed):
+  gp PATH  gpc PATH  ip PATH  ipc PATH   token SUB TIER [ROLES]  decode TOKEN   papi gw|nic /PATH   preloads
 Side quest Part 2:  ask MODEL "PROMPT"
 EOF
 }

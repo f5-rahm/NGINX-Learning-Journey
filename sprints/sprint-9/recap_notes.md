@@ -74,8 +74,18 @@ Raw findings and clarifications collected during the sprint, to be shaped into t
 * EPP scaled to 0: while its pod was **Terminating** it still answered; once gone, `[warn] inference: EPP ... failed (fail-open to 'assist_assist-pool-svc_8000'): ... Connection refused`, all 200, spread across pods. After the EPP came back, its fresh state picked a different pod for the same prefix.
 * NIC 5.8: no Inference Extension support.
 
-### NGINX Plus (side quest Part 1, blocked)
-* `~/plus/license.jwt` expired 2026-12-06. NGF Plus 2.9.2 data plane: `nginx: [emerg] license expired`, CrashLoop. The registry pull still works with the same JWT.
+### NGINX Plus (side quest Part 1)
+* Before the renewal: an expired license made the NGF Plus 2.9.2 data plane CrashLoop with `nginx: [emerg] license expired`; the registry pull still worked with the same JWT.
+* NGF copies the license and pull Secrets into every namespace with a Plus Gateway (`<gw>-nginx-plus-nplus-license`, `...-regcred`), mounts the license at `/etc/nginx/license.jwt`, and the agent writes it again to `/etc/nginx/secrets/license.jwt` with a `mgmt` block in `main-includes/mgmt.conf`.
+* NGF Plus upstreams: no `server` lines, `state /var/lib/nginx/state/<ns>_<svc>_<port>.conf`; the agent writes them through `api write=on` on a unix socket. Read-only API + dashboard on 8765, `allow 127.0.0.1` (NginxProxy `nginxPlus.allowedAddresses`).
+* Reloads: endpoint changes reload neither Plus controller. A weight change reloads NGF Plus (split_clients) but not NIC Plus with `enableWeightChangesDynamicReload: true`.
+* Active health checks: NGF USP `healthCheck.active` → `location @hc-<upstream>` with `health_check ... mandatory persistent`; NIC VS upstream `healthCheck`. A pod answering 500: 60/60 `200` on both; the bad pod saw only the checks; Plus API shows `unhealthy` (NGF also a `health_checks` object per peer).
+* The same USP read by an open source Gateway: `Accepted=False Invalid: ... active health checks are only supported with NGINX Plus` for that ancestor; the whole policy is ignored there, traffic still works.
+* `loadBalancingMethod: "least_time header"` accepted on the Plus Gateway.
+* Rolling restart with mandatory health checks and NO readiness probe: hundreds of 502s on both Plus controllers. Kubernetes paces by readiness; the probe + preStop spec gives 0 errors.
+* NGF JWT: AuthenticationFilter `type: JWT`, `source: File`, Opaque Secret key `auth` (JWKS). A rule's `require` defaults to `Any` (claims OR'ed within the rule; top-level `require` combines rules), so a rider token passed until `require: All` on the rule. Failed claims → 401 (no error code field); NIC 5.8 `authorization.errorCode: 403`. Both overwrite a client-sent `X-User`.
+* NIC only: `sessionCookie` name must match `[_A-Za-z0-9]+` (a dash makes the VS Invalid and drops the host); the split is decided before the cookie, so ~10% still went to v2. `max-conns: 2` + `queue 20/10s`: 15 parallel 2 s requests took 6–7 s vs 2 s on NGF. NGF 2.9: no session persistence (standard channel CRDs), slow start or queue.
+* Timing: a fresh NGF Plus pod is Ready before its first config (`000` for a few seconds); NIC Plus's port answered `000` right after `helm --wait`.
 * NGF Plus install that got as far as the license check: `nginx.plus=true`, `nginx.image.repository=private-registry.nginx.com/nginx-gateway-fabric/nginx-plus`, `nginx.imagePullSecret`, `nginx.usage.secretName`. A second NGF install next to the OSS one: its own `nginxGateway.gatewayClassName` and `gatewayControllerName` (`gateway.nginx.org/nginx-plus-gateway-controller`), `--skip-crds`. Data plane named `<gateway>-nginx-plus`.
 
 ### ingress2gateway (read, not run)
