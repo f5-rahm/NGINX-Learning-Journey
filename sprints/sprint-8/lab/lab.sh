@@ -114,10 +114,14 @@ check() {
   done
   # Pod-to-pod across nodes: after a host or Docker restart, kind's pod routes can break
   local ips unreach
-  ips=$($K get pods -n transit -l 'app in (web,arrivals,dispatch)' -o jsonpath='{.items[*].status.podIP}' 2>/dev/null)
-  ips="$ips $($K get pods -n fares -l app=fares -o jsonpath='{.items[*].status.podIP}' 2>/dev/null)"
+  # Skip pods that are shutting down (deletionTimestamp set): right after a rollout, an old pod in its
+  # preStop sleep is still listed but has stopped answering, which isn't a pod-network problem.
+  local live='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.status.podIP}} {{end}}{{end}}'
+  ips=$($K get pods -n transit -l 'app in (web,arrivals,dispatch)' -o go-template="$live" 2>/dev/null)
+  ips="$ips $($K get pods -n fares -l app=fares -o go-template="$live" 2>/dev/null)"
   unreach=$($K -n transit exec client -- sh -c "for ip in $ips; do curl -s -m 2 -o /dev/null http://\$ip:8080/healthz || echo \$ip; done" 2>/dev/null | tr '\n' ' ')
-  if [ -z "$unreach" ]; then ok "every app pod answers from the client pod (pod network across nodes)"
+  if [ -z "${ips// /}" ]; then bad "no app pods found to probe"; fails=1
+  elif [ -z "$unreach" ]; then ok "every app pod answers from the client pod (pod network across nodes)"
   else bad "pods unreachable from the client pod: $unreach(after a host or Docker restart: ./lab.sh down && ./lab.sh up)"; fails=1; fi
   if [ -n "$(nic_pod)" ]; then
     $K -n nginx-ingress wait --for=condition=Ready $(nic_pod) --timeout=60s >/dev/null 2>&1 \

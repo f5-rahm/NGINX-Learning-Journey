@@ -12,7 +12,19 @@ A VirtualServer route can carry, instead of one `action`:
 * **`splits`**: weighted actions (`weight` 0–100, summing to 100). The controller generates `split_clients $request_id`, so the choice is **random per request**. The same user can get v1, then v2, then v1.
 * **`matches`**: a list of `conditions` (`header`, `cookie`, `argument`, or `variable`, compared with a `value`) and the action or splits for requests that meet them. Conditions inside one match must **all** hold. **The first match in the list wins**, and requests that match nothing fall back to the route's own `action` or `splits`. The controller generates `map` blocks for them (Sprint 2's `map`).
 
-A canary that sticks to a user is a match on something the user carries (a cookie or a header), not a weight. Ingress-NGINX's canary annotations checked header, then cookie, then weight, and a migrated route should keep that order in `matches`.
+**The bigger picture: two layers.** NGINX first picks the route by path, the usual `location` choice. Then, *inside* the route, `action`, `splits` or `matches` picks a **branch**. That second layer works like an LTM policy on a virtual server: an ordered list of rules, each with conditions that must all hold and a target. The differences:
+* **First match only.** There's no best-match or all-match strategy: list position is the only priority.
+* **Branches nest.** A match's target can itself be `splits` (for example, beta-cookie users get 50/50 and everyone else 90/10).
+* **A branch is any action**, not only a pool: `pass`, `proxy`, `redirect` or `return`.
+* **Each branch is its own internal location.** The public `location /arrivals` only dispatches: it jumps (`rewrite ... last`) to an internal location chosen by the `split_clients` or `map` result, and that location holds a complete proxy setup. So **an upstream's settings (timeouts, `next-upstream`, `max-fails`) apply only to the branches that use that upstream**, while route-level policies are copied into every branch. On BIG-IP, choosing a pool doesn't change how the request is proxied. Here, choosing a branch also chooses its proxy behavior.
+
+**Rules that matter in production:**
+* **Weights must add up to 100** (0 is allowed, to stage a branch). If they don't, the VirtualServer is Invalid, and an Invalid VirtualServer removes the **whole host** (Day 2), not just the route.
+* **Per-request splits mix versions within one session.** One page load can get its HTML from v1 and its API call from v2, so a weighted canary only works when the two versions are compatible with each other.
+* **Condition values are plain strings, never regular expressions** (a leading `!` negates) and compare **case-insensitively**, as NGINX `map` strings do. Header names are case-insensitive too.
+* **On open source NGINX, every weight change is a reload.**
+
+A canary that sticks to a user is a match on something the user carries (a cookie or a header), not a weight. Anyone can set a cookie or a header, so this routing is **opt-in, not access control**: if v2 must be restricted, protect it with a Policy. Ingress-NGINX's canary annotations checked header, then cookie, then weight, and a migrated route should keep that order in `matches`.
 
 ### 1.2 The Life of an Endpoint
 **A pod starting:** container starts → readiness probe passes (or, with no probe, immediately) → EndpointSlice marks it ready → the controller sees the change → after the batch window (up to 2 s), new config and **a reload** (open source) → NGINX sends it traffic.
@@ -38,6 +50,8 @@ The controller's default is `proxy_next_upstream error timeout` with **no limit 
 
 ### 1.4 Passive Health: max_fails, and the Half-Broken Pod
 `max-fails` and `fail-timeout` (default 1 and 10 s) take a pod out of rotation after failed attempts, but only for what `next-upstream` counts as failure. A pod whose readiness probe passes but whose real requests fail with 500 is **half-broken**: Kubernetes keeps it in the EndpointSlice, and NGINX keeps sending it requests. Adding `http_500` to `next-upstream` makes NGINX retry the request on another pod *and* count the failure, so the pod is benched for `fail-timeout`, then tried again with one real request. That's a passive circuit breaker, built from real traffic. NGINX Plus adds active health checks (the side quest).
+
+The same breaker works against you during a rollout. A refused connection always counts as a failure, so with the default `max_fails=1 fail_timeout=10s` **one** refused connection takes a pod out of rotation for 10 seconds. In a rolling restart, the new pods that refused connections while starting and the old pods that already exited can cover every endpoint of the upstream at once. While that lasts, NGINX doesn't try any pod: every request gets `502` with `no live upstreams` in the log, GET or POST. A few refused connections become hundreds of failed requests.
 
 ### 1.5 What a Reload Costs
 Each reload starts new worker processes with the new configuration. The old workers stop accepting, finish their requests, and exit. Long-lived connections (WebSockets, streaming) keep old workers alive until they close, or until the ConfigMap's `worker-shutdown-timeout` cuts them. In open source NGINX every endpoint change is a reload, and a rolling restart of three pods is a dozen or more. NGINX Plus updates upstream servers through its API instead.
@@ -171,12 +185,22 @@ reloads | grep endpoints
 load 40 3 '/arrivals/slow?ms=200' -X POST -d trip=42 -H 'X-Canary: no'; wait
 reloads | grep endpoints
 ```
-`kubectl rollout restart` replaces every pod of the Deployment, one at a time, the same way a new image version would. Expect hundreds of `502`s: close to half the requests.
+`kubectl rollout restart` replaces every pod of the Deployment, one at a time, the same way a new image version would. Expect hundreds of `502`s: close to half the requests. Then ask the controller's log what NGINX saw:
+```bash
+# host, lab/
+nlogs 3000 | grep -oE 'no live upstreams|Connection refused|prematurely closed|reset by peer|timed out' | sort | uniq -c
+```
 
 <details>
-<summary>Two different gaps produce those 502s. What are they?</summary>
+<summary>Two different gaps produce those 502s. What are they, and why is the log mostly <code>no live upstreams</code>?</summary>
 
-At the front: each new pod counts as ready the moment its container starts, while the app is still sleeping through its 3-second start. NGINX connects, gets "connection refused", and after retries runs out of pods to try. At the back: each old pod exits on SIGTERM immediately, while NGINX still has it in its upstream until the controller's next reload. And POSTs aren't retried at all. The endpoint-reload counter went up by around ten for one restart.
+At the front: each new pod counts as ready the moment its container starts, while the app is still sleeping through its 3-second start. NGINX connects and gets "connection refused". At the back: each old pod exits on SIGTERM immediately, while NGINX still has it in its upstream until the controller's next reload, so its connections are refused too.
+
+A refused connection is retried on another pod, **even for a POST**, because nothing was sent yet. That alone would cost almost nothing. The damage comes from `max_fails=1 fail_timeout=10s`: each refusal takes that pod out of rotation for 10 seconds. Starting pods and exited pods soon cover every v1 endpoint, and from then on NGINX doesn't try anything: `no live upstreams`, a 502 for every request, GET or POST, until a 10-second penalty expires. So a handful of `Connection refused` lines turn into hundreds of `no live upstreams`.
+
+The few `prematurely closed` (or `reset by peer`) lines are POSTs cut off mid-request when their pod exited. Their request was already sent, so NGINX doesn't retry them. A `curl-exit-28` (no answer within 5 s) is a request sent to a pod whose network disappeared without a reset. NGINX waits for its connect or read timeout (both 60 s here), long after the client has given up, and logs a `499` (client closed the request) instead of an error.
+
+The endpoint-reload counter went up by about nine for one restart: each replaced pod is added, marked terminating, and removed, and open source NGINX reloads for each change (unless the 2-second batch window merges two).
 </details>
 
 ### Activity 3.4: Add a Readiness Probe (7 min)
@@ -206,7 +230,7 @@ The first run is GETs, the second POSTs. Applying the changed Deployment is itse
 <details>
 <summary>GETs come through almost clean, but POSTs still show a few <code>502</code>s and maybe a <code>curl-exit-28</code>. Why the difference, and what's the 28?</summary>
 
-The front gap is closed: new pods only get traffic once `/healthz` answers. The back gap is still open. When an old pod exits mid-stream, a GET that hits it is retried on another pod (`proxy_next_upstream error timeout`) and the client never knows. A POST that was already sent isn't retried, because NGINX can't know whether the app acted on it, so the client gets the 502. A `curl-exit-28` (no answer within 5 s) is a request that was in flight when its pod's network disappeared: no reset ever came back, so NGINX waits for its read timeout (60 s by default here). GET-only testing would have told you the rollout was fine.
+The front gap is closed: new pods only get traffic once `/healthz` answers. The back gap is still open. When an old pod exits mid-stream, a GET that hits it is retried on another pod (`proxy_next_upstream error timeout`) and the client never knows. A POST that was already sent isn't retried, because NGINX can't know whether the app acted on it, so the client gets the 502. A `curl-exit-28` (no answer within 5 s) is a request sent to a pod whose network disappeared without a reset. NGINX would retry it, even a GET, but only after its connect or read timeout (both 60 s here). The client gives up first, and NGINX logs a `499` (client closed the request), not an error. An upstream timeout longer than clients will wait makes retries useless. GET-only testing would have told you the rollout was fine.
 </details>
 
 ### Activity 3.5: Add a preStop Sleep (5 min)
@@ -288,6 +312,8 @@ nconf vs_transit_transit.conf | grep -E 'proxy_next_upstream_(tries|timeout)' | 
 ```
 A `504`, after **15 seconds**, and three `upstream timed out` lines.
 
+Two things can spoil the result. `X-Canary: no` falls through to the 80/20 split, and the new setting is only on the `arrivals-v1` upstream, so about one request in five lands on v2, which still has the 60 s default: a `200` after 9 seconds. If you get that, run the `time tc` line again. Also, each of those timeouts counts as a failure, so after a `504` all three v1 pods are out of rotation for 30 seconds (`fail-timeout: 30s`). Repeating the test within 30 seconds gives a fast `502` (`no live upstreams`) instead, so wait 30 s between runs.
+
 <details>
 <summary>Why 15, and which upstream fields would hold it to 5?</summary>
 
@@ -357,6 +383,8 @@ When you're done: `./lab.sh down` (from `lab/`).
 * **`splits` are random per request** (`split_clients $request_id`). A canary that sticks to a user needs a `matches` condition on a header or cookie. The first match wins.
 * **Zero downtime is a pod-spec property:** a readiness probe for the start, a `preStop` sleep for the stop, and a grace period long enough for both.
 * **Test rollouts with POSTs.** NGINX silently retries failed GETs, so GET-only tests hide the damage.
+* **`max_fails=1` amplifies rollout damage.** Each refused connection takes a pod out of rotation for 10 s. Once starting and exiting pods cover the whole upstream, every request is a `no live upstreams` 502.
+* **Splits and matches branch inside a route,** and each branch is its own location. Upstream settings apply per branch, and a weight typo makes the VirtualServer Invalid, which takes down the whole host.
 * **A 500 isn't a failure to NGINX** unless `next-upstream` lists `http_500`. Then `max-fails` and `fail-timeout` make a passive circuit breaker.
 * **Retries multiply timeouts.** The controller's unlimited `next-upstream` tries turn a 5 s `read-timeout` into 5 s × the number of pods.
 * **Open source NGINX reloads for every endpoint change.** A rolling restart is a dozen reloads.
