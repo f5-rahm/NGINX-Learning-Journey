@@ -16,8 +16,8 @@ g()   { local p=$1; shift; curl -s --resolve $S9_HOST:8102:127.0.0.1 --cacert "$
 gh()  { local p=$1; shift; curl -s -o /dev/null -D - --resolve $S9_HOST:8102:127.0.0.1 --cacert "$S9_CA" "$@" "https://$S9_HOST:8102$p"; }
 # gc PATH [curl options]: the same, status code only
 gc()  { local p=$1; shift; curl -s -o /dev/null -w '%{http_code}\n' --resolve $S9_HOST:8102:127.0.0.1 --cacert "$S9_CA" "$@" "https://$S9_HOST:8102$p"; }
-# ghttp HOST PATH [curl options]: plain HTTP to 127.0.0.1:8101 with any Host header (status, headers, body)
-ghttp() { local h=$1 p=$2; shift 2; curl -s -i -H "Host: $h" "$@" "http://127.0.0.1:8101$p"; echo; }
+# ghttp HOST PATH [curl options]: plain HTTP to 127.0.0.1:8101 with any Host header (status, headers, body; CRs stripped so head -1 prints cleanly)
+ghttp() { local h=$1 p=$2; shift 2; curl -s -i -H "Host: $h" "$@" "http://127.0.0.1:8101$p" | tr -d '\r'; echo; }
 # gs HOST PATH [curl options]: HTTPS to any HOST on :8102 (SNI and Host = HOST), body
 gs()  { local h=$1 p=$2; shift 2; curl -s --resolve "$h:8102:127.0.0.1" --cacert "$S9_CA" "$@" "https://$h:8102$p"; }
 
@@ -25,7 +25,7 @@ gs()  { local h=$1 p=$2; shift 2; curl -s --resolve "$h:8102:127.0.0.1" --cacert
 i()   { local p=$1; shift; curl -s --resolve $S9_HOST:8104:127.0.0.1 --cacert "$S9_CA" "$@" "https://$S9_HOST:8104$p"; }
 ih()  { local p=$1; shift; curl -s -o /dev/null -D - --resolve $S9_HOST:8104:127.0.0.1 --cacert "$S9_CA" "$@" "https://$S9_HOST:8104$p"; }
 ic()  { local p=$1; shift; curl -s -o /dev/null -w '%{http_code}\n' --resolve $S9_HOST:8104:127.0.0.1 --cacert "$S9_CA" "$@" "https://$S9_HOST:8104$p"; }
-ihttp() { local h=$1 p=$2; shift 2; curl -s -i -H "Host: $h" "$@" "http://127.0.0.1:8103$p"; echo; }
+ihttp() { local h=$1 p=$2; shift 2; curl -s -i -H "Host: $h" "$@" "http://127.0.0.1:8103$p" | tr -d '\r'; echo; }
 
 # _s9port gw|nic|gwplus|nicplus [http]: the host port for that controller (HTTPS unless "http")
 _s9port() {

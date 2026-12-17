@@ -165,7 +165,12 @@ helm install ngf oci://ghcr.io/nginx/charts/nginx-gateway-fabric --version 2.9.2
 kubectl -n nginx-gateway get deploy,pods,svc,secrets
 kubectl get gatewayclass,ingressclass
 ```
-About 20 seconds. In `nginx-gateway`: one control plane pod, a completed `cert-generator` job, and the Secrets it made (`server-tls`, `agent-tls`). There is **no NGINX** anywhere yet. The cluster now has a GatewayClass `nginx` *and* an IngressClass `nginx`: different kinds, so the same name doesn't clash.
+The install takes 20–40 seconds; `--wait` returns when the control plane is ready. What `nginx-gateway` now holds:
+* **One control plane pod**, `ngf-nginx-gateway-fabric-…`.
+* **A ClusterIP Service** of the same name: port 443 is where each data plane's agent will connect for its configuration (Activity 3.3), and 9113 serves metrics.
+* **Secrets `server-tls` and `agent-tls`**: the certificates for that agent connection. A `cert-generator` job made them before the install and Helm then deleted the job, so you won't see it (its events stay for an hour: `kubectl -n nginx-gateway get events`). `sh.helm.release.v1.ngf.v1` is Helm's own record of the release.
+
+There is **no NGINX from Gateway Fabric** yet: no data plane exists until a Gateway does. The cluster now has a GatewayClass `nginx` *and* an IngressClass `nginx`: different kinds, so the same name doesn't clash.
 
 ```bash
 # host, lab/
@@ -183,7 +188,7 @@ Only NIC's. `nginx/nginx-ingress:5.8.0` is one image that holds the controller *
 </details>
 
 ### Activity 3.3: A Gateway, and the NGINX It Creates (10 min)
-The platform team's Gateway, in namespace `edge`:
+You are now the platform team. A **Gateway** declares where the edge listens: its ports, protocols and hostnames. It names a GatewayClass, so Gateway Fabric knows the Gateway is its own. It has no routes: application teams attach those later (Activity 3.4). Create this file with your editor. It declares one plain-HTTP listener, named `http`, on port 80, for any host under `copperline.test`:
 ```yaml
 # file: lab/work/day1-gateway.yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -204,7 +209,7 @@ Apply it and look **immediately**:
 # host, lab/
 kubectl apply -f work/day1-gateway.yaml; kubectl -n edge get gateway; kubectl -n edge get deploy,svc,pods
 ```
-NGF has created a Deployment and a Service named `copperline-nginx` in `edge`. The Service is a NodePort with **only the listener's port**, `80:30101`.
+You created one object, and NGF created a Deployment and a Service named `copperline-nginx` (Gateway name + class name) in `edge`, built from the NginxProxy template in 3.2. The Service is a NodePort with **only the listener's port**, `80:30101`: port 443 is in the template, but no listener uses it yet. The Gateway's `ADDRESS` is that Service's ClusterIP. With `type: LoadBalancer` it would be the external IP instead.
 
 <details>
 <summary>Look at the <code>PROGRAMMED</code> column and at the pod's status in that same output. What does "Programmed" promise, and what doesn't it?</summary>
@@ -322,6 +327,7 @@ NGF: `web`. NIC: `arrivals`. Both were given the same `Prefix /arrivals`. The Ku
 </details>
 
 ### Activity 3.5: Read What Each One Wrote (8 min)
+The HTTPRoute and the Ingress from 3.4 mean the same thing. Now read the NGINX configuration each controller generated from them: NGF's with `nconf`, NIC's with `iconf`:
 ```bash
 # host, lab/
 nconf http.conf | grep -vE '^\s*$|proxy_set_header' | sed -n '/server_name transit/,/^}/p'
@@ -347,7 +353,7 @@ curl -s -H 'Host: transit.copperline.test:8103' http://127.0.0.1:8103/arrivals |
 </details>
 
 ### Activity 3.6: When It's Wrong: Conditions vs Events (8 min)
-Three mistakes in one file, plus the same "missing Service" mistake for NIC:
+Every route so far has been valid. Now break some on purpose and see how each controller tells you. Create this file with your editor. It has three mistakes for NGF, each marked with a comment, and makes the same "missing Service" mistake once for NIC:
 ```yaml
 # file: lab/work/day1-broken.yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -443,7 +449,7 @@ reloads
 kubectl -n transit scale deploy arrivals-v1 --replicas=5; kubectl -n transit rollout status deploy arrivals-v1; sleep 5; reloads
 kubectl -n transit scale deploy arrivals-v1 --replicas=3; sleep 10; reloads
 ```
-Both counters go up on scale-out and on scale-in: with open source NGINX, **both controllers reload NGINX for every endpoint change** (rehearsal: NGF +2 and +2, NIC `endpoints` +2 and +4).
+Both counters go up on scale-out and on scale-in: with open source NGINX, **both controllers reload NGINX when endpoints change**. The exact counts depend on timing, because each controller reloads once per batch of endpoint updates it sees, and pods become ready or go away one by one or several at once. Two runs gave NGF +2/+2 and +2/+1, NIC `endpoints` +2/+4 and +2/+3. Neither gets to zero: every scale event costs reloads on both. NGINX Plus changes that: it updates upstream servers through its API without reloading (side quest). NIC's `other` counter didn't move: nothing but endpoints changed.
 
 **A new listener port.** Add a second listener for an internal tool on port 8080, and watch the data plane while requests run:
 ```yaml
@@ -485,7 +491,7 @@ glogs 5
 <details>
 <summary>With the control plane gone, the old data plane pod still answered <code>200</code>, but its replacement doesn't. Why, and what would NIC have done?</summary>
 
-A running data plane pod keeps the configuration the agent last wrote, so it serves without the control plane. A **new** pod starts with an empty NGINX configuration and waits for the control plane to send one: it stays `0/1` (not ready), nothing answers on port 80 (curl gets no response), and the agent logs gRPC connection errors. NIC's controller and NGINX are the same pod, so a restarted NIC pod rebuilds its own configuration from the API server. With NGF, the control plane's availability matters most when data plane pods are being created: scaling, node failures, rollouts.
+A running data plane pod keeps the configuration the agent last wrote, so it serves without the control plane. A **new** pod starts with an empty NGINX configuration and waits for the control plane to send one: it stays `0/1` (not ready), nothing answers on port 80 (curl gets no response, so `ghttp` prints an empty line), and the agent logs gRPC `connection refused` errors: the control plane's Service has no pods behind it, so the connection is refused at once instead of timing out. NIC's controller and NGINX are the same pod, so a restarted NIC pod rebuilds its own configuration from the API server. With NGF, the control plane's availability matters most when data plane pods are being created: scaling, node failures, rollouts.
 </details>
 
 Bring the control plane back and time the recovery:
@@ -495,7 +501,7 @@ kubectl -n nginx-gateway scale deploy ngf-nginx-gateway-fabric --replicas=1
 until [ "$(ghttp transit.copperline.test /arrivals | head -1 | cut -d' ' -f2)" = 200 ]; do sleep 2; done; date
 kubectl -n edge get pods
 ```
-In rehearsal, the data plane became ready 35 to 50 seconds after the control plane came back, because the agent waits longer and longer between reconnection attempts.
+The `until` loop prints nothing until the data plane answers, so expect a silent wait. In rehearsal, the data plane became ready 35 to 50 seconds after the control plane came back. In a later run where the control plane had been down for about 3 minutes, it took **107 seconds**. The agent waits longer and longer between reconnection attempts, so the longer the outage, the longer recovery takes after the control plane returns.
 
 ---
 

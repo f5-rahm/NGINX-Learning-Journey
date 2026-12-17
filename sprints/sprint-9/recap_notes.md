@@ -98,3 +98,66 @@ Raw findings and clarifications collected during the sprint, to be shaped into t
 ---
 
 ## Q&A During the Sprint
+
+### Day 1: How did Gateway API come about, and what did it cost?
+- **Origin:** SIG Network proposed it as "Ingress v2" at KubeCon 2019 (Bowei Du, Google). It was renamed Services API, then Gateway API. v1.0 GA on 31 Oct 2023 covered Gateway, GatewayClass and HTTPRoute. The GA post's authors came from Kong, Isovalent and Google. Sources: [GA post](https://kubernetes.io/blog/2023/10/31/Gateway-API-GA/), [Google: The story of Gateway API](https://opensource.googleblog.com/2023/11/the-story-of-gateway-api.html), [CNCF/Contour 2021](https://www.cncf.io/blog/2021/04/27/mapping-out-the-future-of-cluster-ingress-with-contour-and-gateway-api/).
+- **Industry response:** vendors co-wrote the API instead of each extending Ingress with its own annotations. They also kept their own CRDs for advanced features (Contour's HTTPProxy, NIC's VirtualServer). The [ingress-nginx retirement](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/) (Nov 2025) and [ingress2gateway 1.0](https://kubernetes.io/blog/2026/03/20/ingress2gateway-1-0-release) (Mar 2026) turned "you can move" into "move".
+- **Cons the project itself acknowledges:** more objects and roles to learn. The GA post says stable "does not mean complete". The CRDs are cluster-wide and shared, so one version and channel serve every implementation. Policy attachment ([GEP-713](https://gateway-api.sigs.k8s.io/geps/gep-713/)) has a discoverability problem and a status fan-out problem, and is still not a standard object. Features are graded Core, Extended and Implementation-specific, so portability holds only for Core.
+- **Gaps seen in this lab:** HTTPRoute timeouts and retries are UnsupportedField on NGF, which needs ProxySettingsPolicy and SnippetsFilter instead. On a shared host, path overreach wins silently, with no path delegation like a VSR. Rate limiting, auth and upstream settings all go through each vendor's policy CRDs. ingress2gateway can't translate snippets or some timeout and size annotations.
+
+### Day 1: Why don't NIC's CRDs and Gateway API's line up? (KEY for the Day 1 recap)
+The user flagged this as a key observation for the Day 1 recap:
+- **NIC divides by protocol.** One VirtualServer holds everything about an HTTP host in one object: hostname, TLS certificate, routes, upstreams and policy references. TransportServer does the same for TCP/UDP.
+- **Gateway API divides by who owns each piece.** The platform team owns the Gateway (listeners, certificates, which namespaces may attach routes). The application teams own the routes. Only then does it divide by protocol (HTTPRoute, GRPCRoute, TLSRoute, TCPRoute, UDPRoute).
+
+So one VirtualServer becomes part of a Gateway plus an HTTPRoute, and maybe a ReferenceGrant. Mapping from NIC outward: VS host/tls → Gateway listener; VS routes/matches/splits/upstreams → HTTPRoute (GRPCRoute for a gRPC upstream); VSR → HTTPRoute, but trust runs the other way (VS delegates a path, whereas the Gateway's allowedRoutes accepts or refuses whole namespaces, not paths); TransportServer → TCPRoute/UDPRoute/TLSRoute; GlobalConfiguration → Gateway listeners or a ListenerSet; Policy → no Gateway API object, NGF's own gateway.nginx.org policy CRDs. The pattern repeats one level down: Ingress + annotations became Gateway API + vendor policy CRDs. The difference is that these are typed objects that report status. NIC's chart installs its 5 CRDs for NIC alone, while the 10 Gateway API CRDs are a separate, shared, cluster-wide install.
+
+### Day 1: CRDs shared cluster-wide vs owned by one controller (KEY for the Day 1 recap)
+The user flagged this as a second key point for the Day 1 recap.
+- **NIC:** its Helm chart installs its 5 CRDs (`k8s.nginx.org`), and only NIC reads them. Upgrading NIC upgrades its CRDs, so there is one owner and one decision.
+- **Gateway API:** 10 CRDs installed separately, once per cluster, and read by every implementation in it (NGF, a mesh, a cloud load balancer controller). The cluster has one version and one channel. Upgrading them is a cluster-wide change that every implementation must support (GatewayClass `SupportedVersion`). The bundle ships the `safe-upgrades` ValidatingAdmissionPolicy to block accidental downgrades or swaps to the experimental channel.
+- **Nuance:** every CRD is technically cluster-scoped, NIC's included. "Isolated" means only one product consumes them, not that they're namespaced. Two NIC releases in one cluster (OSS + Plus, Sprint 8) share the same CRDs. A VirtualServer without `ingressClassName` was picked up by both controllers (Sprint 8 finding).
+- **Trade:** the shared CRDs are what make routes portable between implementations. The cost is coordinating upgrades with every other implementation in the cluster.
+
+### Day 1: Threat landscape, NIC vs NGF, and how NIC users harden
+- **The core difference (3.3):** NIC's internet-facing pod also holds a service-account token that can read every Secret in the cluster. In NGF, the data plane can read no Secrets and the control plane, which handles no traffic, holds that permission. In BIG-IP terms, NIC is like a config daemon running inside TMM with cluster-wide credentials. NGF looks more like F5 CIS: the controller holds the Secrets and pushes config to a separate data plane.
+- **Reference incident:** IngressNightmare (CVE-2025-1974, Wiz, March 2025) hit the community **ingress-nginx**, not NIC. Its admission webhook was reachable without authentication from inside the cluster and could be driven to code execution, and the controller's service account could read every Secret in the cluster. Earlier ingress-nginx snippet CVEs (e.g. CVE-2021-25742) used configuration snippets to read Secrets. This is the category of attack that NGF's control plane / data plane split is meant to contain.
+- **NGF's new attack surfaces:** the control plane (cluster-wide Secret read; gRPC on :443 reachable cluster-wide unless a NetworkPolicy restricts it); the logic that decides which config reaches which Gateway (2.9.2 fixed a CVE where AuthenticationFilter credentials were sent to every Gateway); multi-tenant route overreach (Day 2); keys are still on disk inside each data plane pod.
+- **How NIC users harden** (chart 2.9.0 keys checked with `helm show values`): keep `controller.enableSnippets: false` (the default); `readOnlyRootFilesystem` (default false); seccomp RuntimeDefault is the default, and runAsNonRoot/drop-capabilities need setting in `securityContext`; `watchNamespace`/`watchNamespaceLabel` to scope what a controller serves, or one NIC per tenant; NetworkPolicy on the NIC pods; admission policies (Kyverno/Gatekeeper) on annotations; etcd encryption at rest; patching cadence; App Protect WAF (Plus) for L7 attacks. Caveat from Sprint 8: `watchSecretNamespace` adds a Role but the chart KEEPS the ClusterRole secrets rule, so it does NOT shrink the token's reach by itself.
+
+### Day 1: Same Prefix, different match (KEY for the Day 1 recap)
+The user flagged this from Activity 3.4 as a key point for the Day 1 recap:
+"Both were given the same Prefix /arrivals. The Kubernetes spec defines a prefix as matching path elements split by /, so /arrivalsboard doesn't start with the element arrivals. NGF follows that. NIC writes location /arrivals, which NGINX matches by characters (Sprint 8 Day 1 found the same thing). Moving from NIC to NGF changes behavior for paths like these, even with identical YAML intent."
+- How NGF implements it (3.5): `location /arrivals/` + `location = /arrivals`. So `/arrivals` and `/arrivals/…` go to arrivals, and `/arrivalsboard` falls through to `web`. Under NIC, `/arrivalsboard` goes to arrivals.
+- Migration angle: a NIC → NGF cutover with the "same" config can move traffic silently. No condition or event reports it, because both controllers are behaving correctly by their own rules. Test paths that share a prefix as characters but not as path elements before cutting over.
+
+### Day 1: Troubleshooting NIC: a missing Service nobody has requested yet (Activity 3.6)
+The user asked to keep this for troubleshooting:
+"How would you have found the missing Service on NIC, if no one had sent a request to /ghost? Not from the Ingress: NIC configured it, raised only a Normal event, and filled the upstream with nothing that answers (hence 502). You'd have to look in the generated config (iconf transit-broken.conf) or the controller log. Gateway API's ResolvedRefs condition puts that on the route itself, where the team that wrote it can see it, and NGF answers 500 from an internal server rather than trying a non-existent upstream."
+
+What it looked like in this run (NIC 5.8.0), useful for spotting it elsewhere:
+- **Ingress event:** `Normal AddedOrUpdated  Configuration for transit/broken was added or updated`. Nothing says a Service is missing.
+- **Generated config:** the upstream gets a placeholder, `server 127.0.0.1:8181 max_fails=1 fail_timeout=10s`. To audit a whole controller: `./lab.sh iconf -T | grep -B3 '127.0.0.1:8181'`, or grep the files in `conf.d/` inside the NIC pod.
+- **Controller log, at configure time, before any traffic:** `W… controller.go:… resource_namespace=transit resource_kind=Ingress resource_name=broken Error retrieving endpoints for the service ghost: service transit/ghost doesn't exist`. In production, alert on this log line.
+- **On request:** the NGINX error log shows `connect() failed (111: Connection refused) while connecting to upstream … upstream: "http://127.0.0.1:8181/ghost"`, and the access log shows 502.
+- **NGF equivalent:** HTTPRoute `ResolvedRefs=False`, visible with `st httproute broken -n transit`. NGF returns 500 without trying any upstream. **Caveat seen in this run:** a route has one ResolvedRefs condition per parent, with one reason and one message. With both mistakes in the route, it reported only `RefNotPermitted` for the `/fares` rule ("Backend ref to Service fares/fares not permitted by any ReferenceGrant"), so the missing `ghost` Service was hidden until that was fixed. Conditions tell you *something* is wrong, not *everything*: NGF is better than NIC's silent Normal event, but it isn't a full audit.
+
+---
+
+## Day 1
+
+### Day 1 run (user's cluster, 2026-12-17)
+* **Pre-flight:** cluster `s9` was still in its rehearsal state (CRDs + NGF installed), so it was rebuilt with `./lab.sh down` + `./lab.sh up --no-ngf` (1 m 42 s). My rehearsal files were moved out of `lab/work/`.
+* **3.2:** install took about 40 s. The `cert-generator` job runs before the install and is then deleted by Helm, so it never shows in `get`. Its Secrets `server-tls` and `agent-tls` stay. The control plane Service `ngf-nginx-gateway-fabric` listens on 443 (agent gRPC) and 9113 (metrics). The guide text was fixed.
+* **3.3:** `PROGRAMMED True` at 0 s while the pod was `Init:0/1`, ready within 22 s. Service `80:30101` only. Gateway `ADDRESS` = the data plane Service's ClusterIP. A repeated `kubectl apply` printed `configured` although `metadata.generation` stayed 1 and `kubectl diff` was empty: nothing actually changed.
+* **3.6:** with two bad rules in one route, `ResolvedRefs` reported only `RefNotPermitted` for `/fares`. The missing `ghost` Service wasn't mentioned (details in the Q&A above). `ghttp`/`ihttp` output had `\r` in the status line, which garbled the loop's output; the helpers now strip it.
+* **3.7 reloads:** scale 3→5→3 gave NGF +2/+1 and NIC `endpoints` +2/+3 (rehearsal +2/+2 and +2/+4). Counts depend on how endpoint updates are batched; the guide now says so. NIC `other` didn't move.
+* **3.7 recovery:** Control plane ready 22:44:04, data plane pod ready 22:45:51: **107 s**, against the rehearsal's 35–50 s. The control plane had been down about 3 minutes, and the agent's reconnection backoff had grown during that time. So recovery time depends on how long the outage lasted, not only on startup speed. The guide now says this, and warns that the `until` loop is silent while it waits.
+* **Availability vs security trade-off (3.3 + 3.7):** NGF moved Secret access out of the internet-facing pod. The price is that a data plane pod that **starts** while the control plane is down serves nothing (node failure, scale-out, rollout). So run the control plane with more than one replica as well as the data plane. A restarted NIC pod rebuilds its own config.
+
+### Day 1: For the recap (user's notes)
+* Key points the user flagged: (1) NIC divides by protocol, Gateway API divides by owner; (2) shared cluster-wide Gateway API CRDs vs NIC's own; (3) same `Prefix /arrivals`, different match (`/arrivalsboard`).
+* Infographic: the NIC vs NGF pros, cons and gaps discussed today → `nic-vs-ngf.svg/.png`.
+
+### Day 1: Quiz
+* **6/10 on the first attempt, 9/10 on the retake.** On the first attempt the user misread one question, missed two on Gateway logging and specs, and missed one on routing. Question IDs weren't given.

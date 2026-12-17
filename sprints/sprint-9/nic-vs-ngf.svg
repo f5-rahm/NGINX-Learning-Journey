@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1285" viewBox="0 0 1200 1285" font-family="Lato" xml:space="preserve">
+<rect x="0" y="0" width="1200" height="1285" fill="#FFFFFF"/>
+<text x="24" y="46" font-size="28" fill="#1F1F1F" font-weight="bold">NIC vs NGF: what moved, what it cost, what's still open</text>
+<text x="24" y="78" font-size="15.5" fill="#555555">Sprint 9 Day 1: the same Copperline traffic through F5 NGINX Ingress Controller 5.8 and NGINX Gateway Fabric 2.9 (Gateway API 1.7), side by side in</text>
+<text x="24" y="99" font-size="15.5" fill="#555555">one cluster. The point isn't that one wins: Gateway API moves responsibilities around, and each move has a price.</text>
+<rect x="212" y="132" width="474" height="40" rx="8" fill="#F3F4F6" stroke="#6B7280" stroke-width="1.5"/>
+<text x="449.0" y="158" font-size="16" fill="#1F2937" font-weight="bold" text-anchor="middle">NIC: VirtualServer, Ingress</text>
+<rect x="702" y="132" width="474" height="40" rx="8" fill="#F3F4F6" stroke="#6B7280" stroke-width="1.5"/>
+<text x="939.0" y="158" font-size="16" fill="#1F2937" font-weight="bold" text-anchor="middle">NGF: Gateway API</text>
+<text x="24" y="231.5" font-size="16" fill="#1F1F1F" font-weight="bold">How config is</text>
+<text x="24" y="251.5" font-size="16" fill="#1F1F1F" font-weight="bold">divided</text>
+<rect x="212" y="184" width="474" height="105" rx="8" fill="#FFFBEB" stroke="#B45309" stroke-width="1.5"/>
+<rect x="224" y="194" width="64" height="22" rx="11" fill="#B45309" stroke="#B45309" stroke-width="0"/>
+<text x="256" y="210" font-size="12" fill="#FFFFFF" font-weight="bold" text-anchor="middle">TRADE</text>
+<text x="226" y="236" font-size="14" fill="#92400E">By protocol. One VirtualServer holds a host's name, TLS,</text>
+<text x="226" y="255" font-size="14" fill="#92400E">routes, upstreams and policy references. One object to read,</text>
+<text x="226" y="274" font-size="14" fill="#92400E">one owner for all of it.</text>
+<rect x="702" y="184" width="474" height="105" rx="8" fill="#FFFBEB" stroke="#B45309" stroke-width="1.5"/>
+<rect x="714" y="194" width="64" height="22" rx="11" fill="#B45309" stroke="#B45309" stroke-width="0"/>
+<text x="746" y="210" font-size="12" fill="#FFFFFF" font-weight="bold" text-anchor="middle">TRADE</text>
+<text x="716" y="236" font-size="14" fill="#92400E">By owner. The platform team owns the Gateway (listeners,</text>
+<text x="716" y="255" font-size="14" fill="#92400E">certificates, who may attach). App teams own the routes.</text>
+<text x="716" y="274" font-size="14" fill="#92400E">More objects, clearer handoffs.</text>
+<text x="24" y="356.5" font-size="16" fill="#1F1F1F" font-weight="bold">Who owns the CRDs</text>
+<rect x="212" y="299" width="474" height="105" rx="8" fill="#ECFDF5" stroke="#047857" stroke-width="1.5"/>
+<rect x="224" y="309" width="64" height="22" rx="11" fill="#047857" stroke="#047857" stroke-width="0"/>
+<text x="256" y="325" font-size="12" fill="#FFFFFF" font-weight="bold" text-anchor="middle">PRO</text>
+<text x="226" y="351" font-size="14" fill="#065F46">5 CRDs from NIC's own Helm chart, read only by NIC.</text>
+<text x="226" y="370" font-size="14" fill="#065F46">Upgrading NIC upgrades them: one product, one decision.</text>
+<rect x="702" y="299" width="474" height="105" rx="8" fill="#FFFBEB" stroke="#B45309" stroke-width="1.5"/>
+<rect x="714" y="309" width="64" height="22" rx="11" fill="#B45309" stroke="#B45309" stroke-width="0"/>
+<text x="746" y="325" font-size="12" fill="#FFFFFF" font-weight="bold" text-anchor="middle">TRADE</text>
+<text x="716" y="351" font-size="14" fill="#92400E">10 Gateway API CRDs, installed once and shared by every</text>
+<text x="716" y="370" font-size="14" fill="#92400E">implementation in the cluster. One version for all, so</text>
+<text x="716" y="389" font-size="14" fill="#92400E">upgrades are cluster-wide. The payoff: portable routes.</text>
+<text x="24" y="461.5" font-size="16" fill="#1F1F1F" font-weight="bold">Same Prefix</text>
+<text x="24" y="481.5" font-size="16" fill="#1F1F1F" font-weight="bold">/arrivals</text>
+<rect x="212" y="414" width="474" height="105" rx="8" fill="#FEF2F2" stroke="#B91C1C" stroke-width="1.5"/>
+<rect x="224" y="424" width="64" height="22" rx="11" fill="#B91C1C" stroke="#B91C1C" stroke-width="0"/>
+<text x="256" y="440" font-size="12" fill="#FFFFFF" font-weight="bold" text-anchor="middle">CON</text>
+<text x="226" y="466" font-size="14" fill="#991B1B">Character match: location /arrivals also catches</text>
+<text x="226" y="485" font-size="14" fill="#991B1B">/arrivalsboard. Differs from the Kubernetes spec.</text>
+<rect x="702" y="414" width="474" height="105" rx="8" fill="#ECFDF5" stroke="#047857" stroke-width="1.5"/>
+<rect x="714" y="424" width="64" height="22" rx="11" fill="#047857" stroke="#047857" stroke-width="0"/>
+<text x="746" y="440" font-size="12" fill="#FFFFFF" font-weight="bold" text-anchor="middle">PRO</text>
+<text x="716" y="466" font-size="14" fill="#065F46">Path elements, as the spec says: /arrivals and /arrivals/...</text>
+<text x="716" y="485" font-size="14" fill="#065F46">only. Same YAML intent, different traffic: test such paths</text>
+<text x="716" y="504" font-size="14" fill="#065F46">before migrating.</text>
+<text x="24" y="576.5" font-size="16" fill="#1F1F1F" font-weight="bold">TLS keys and</text>
+<text x="24" y="596.5" font-size="16" fill="#1F1F1F" font-weight="bold">Secrets</text>
+<rect x="212" y="529" width="474" height="105" rx="8" fill="#FEF2F2" stroke="#B91C1C" stroke-width="1.5"/>
+<rect x="224" y="539" width="64" height="22" rx="11" fill="#B91C1C" stroke="#B91C1C" stroke-width="0"/>
+<text x="256" y="555" font-size="12" fill="#FFFFFF" font-weight="bold" text-anchor="middle">CON</text>
+<text x="226" y="581" font-size="14" fill="#991B1B">The pod that parses internet traffic holds a token that can</text>
+<text x="226" y="600" font-size="14" fill="#991B1B">read every Secret in the cluster: the blast radius</text>
+<text x="226" y="619" font-size="14" fill="#991B1B">IngressNightmare exploited in ingress-nginx.</text>
+<rect x="702" y="529" width="474" height="105" rx="8" fill="#ECFDF5" stroke="#047857" stroke-width="1.5"/>
+<rect x="714" y="539" width="64" height="22" rx="11" fill="#047857" stroke="#047857" stroke-width="0"/>
+<text x="746" y="555" font-size="12" fill="#FFFFFF" font-weight="bold" text-anchor="middle">PRO</text>
+<text x="716" y="581" font-size="14" fill="#065F46">The data plane can read no Secrets. The control plane pushes</text>
+<text x="716" y="600" font-size="14" fill="#065F46">only that Gateway's certificates over mTLS, and becomes the</text>
+<text x="716" y="619" font-size="14" fill="#065F46">new crown jewel to protect.</text>
+<text x="24" y="691.5" font-size="16" fill="#1F1F1F" font-weight="bold">Control plane</text>
+<text x="24" y="711.5" font-size="16" fill="#1F1F1F" font-weight="bold">outage</text>
+<rect x="212" y="644" width="474" height="105" rx="8" fill="#ECFDF5" stroke="#047857" stroke-width="1.5"/>
+<rect x="224" y="654" width="64" height="22" rx="11" fill="#047857" stroke="#047857" stroke-width="0"/>
+<text x="256" y="670" font-size="12" fill="#FFFFFF" font-weight="bold" text-anchor="middle">PRO</text>
+<text x="226" y="696" font-size="14" fill="#065F46">Controller and NGINX share one pod: a restarted pod rebuilds</text>
+<text x="226" y="715" font-size="14" fill="#065F46">its own config from the API server.</text>
+<rect x="702" y="644" width="474" height="105" rx="8" fill="#FEF2F2" stroke="#B91C1C" stroke-width="1.5"/>
+<rect x="714" y="654" width="64" height="22" rx="11" fill="#B91C1C" stroke="#B91C1C" stroke-width="0"/>
+<text x="746" y="670" font-size="12" fill="#FFFFFF" font-weight="bold" text-anchor="middle">CON</text>
+<text x="716" y="696" font-size="14" fill="#991B1B">Running pods keep serving. A pod that starts during the</text>
+<text x="716" y="715" font-size="14" fill="#991B1B">outage serves nothing; it recovered 35-107 s after the</text>
+<text x="716" y="734" font-size="14" fill="#991B1B">control plane returned (agent backoff).</text>
+<text x="24" y="806.5" font-size="16" fill="#1F1F1F" font-weight="bold">When a reference</text>
+<text x="24" y="826.5" font-size="16" fill="#1F1F1F" font-weight="bold">is wrong</text>
+<rect x="212" y="759" width="474" height="105" rx="8" fill="#FEF2F2" stroke="#B91C1C" stroke-width="1.5"/>
+<rect x="224" y="769" width="64" height="22" rx="11" fill="#B91C1C" stroke="#B91C1C" stroke-width="0"/>
+<text x="256" y="785" font-size="12" fill="#FFFFFF" font-weight="bold" text-anchor="middle">CON</text>
+<text x="226" y="811" font-size="14" fill="#991B1B">Missing Service: a Normal event, a placeholder upstream, 502</text>
+<text x="226" y="830" font-size="14" fill="#991B1B">on request. Visible only in the generated config or the</text>
+<text x="226" y="849" font-size="14" fill="#991B1B">controller log.</text>
+<rect x="702" y="759" width="474" height="105" rx="8" fill="#ECFDF5" stroke="#047857" stroke-width="1.5"/>
+<rect x="714" y="769" width="64" height="22" rx="11" fill="#047857" stroke="#047857" stroke-width="0"/>
+<text x="746" y="785" font-size="12" fill="#FFFFFF" font-weight="bold" text-anchor="middle">PRO</text>
+<text x="716" y="811" font-size="14" fill="#065F46">ResolvedRefs=False on the route itself, and 500 without</text>
+<text x="716" y="830" font-size="14" fill="#065F46">trying an upstream. Catch: one message per condition, so the</text>
+<text x="716" y="849" font-size="14" fill="#065F46">first problem hides the next.</text>
+<text x="24" y="921.5" font-size="16" fill="#1F1F1F" font-weight="bold">What a change</text>
+<text x="24" y="941.5" font-size="16" fill="#1F1F1F" font-weight="bold">costs</text>
+<rect x="212" y="874" width="474" height="105" rx="8" fill="#FFFBEB" stroke="#B45309" stroke-width="1.5"/>
+<rect x="224" y="884" width="64" height="22" rx="11" fill="#B45309" stroke="#B45309" stroke-width="0"/>
+<text x="256" y="900" font-size="12" fill="#FFFFFF" font-weight="bold" text-anchor="middle">TRADE</text>
+<text x="226" y="926" font-size="14" fill="#92400E">Ports are fixed at install, so routes never touch the pod.</text>
+<text x="226" y="945" font-size="14" fill="#92400E">Open source NGINX reloads on endpoint changes.</text>
+<rect x="702" y="874" width="474" height="105" rx="8" fill="#FFFBEB" stroke="#B45309" stroke-width="1.5"/>
+<rect x="714" y="884" width="64" height="22" rx="11" fill="#B45309" stroke="#B45309" stroke-width="0"/>
+<text x="746" y="900" font-size="12" fill="#FFFFFF" font-weight="bold" text-anchor="middle">TRADE</text>
+<text x="716" y="926" font-size="14" fill="#92400E">A new listener port rolls the data plane pod. Open source</text>
+<text x="716" y="945" font-size="14" fill="#92400E">reloads on endpoint changes too. NGINX Plus removes those</text>
+<text x="716" y="964" font-size="14" fill="#92400E">reloads on both.</text>
+<rect x="24" y="993" width="64" height="22" rx="11" fill="#047857" stroke="#047857" stroke-width="0"/>
+<text x="56" y="1009" font-size="12" fill="#FFFFFF" font-weight="bold" text-anchor="middle">PRO</text>
+<text x="98" y="1009" font-size="14" fill="#374151">better here</text>
+<rect x="210.5" y="993" width="64" height="22" rx="11" fill="#B91C1C" stroke="#B91C1C" stroke-width="0"/>
+<text x="242.5" y="1009" font-size="12" fill="#FFFFFF" font-weight="bold" text-anchor="middle">CON</text>
+<text x="284.5" y="1009" font-size="14" fill="#374151">worse here</text>
+<rect x="389.5" y="993" width="64" height="22" rx="11" fill="#B45309" stroke="#B45309" stroke-width="0"/>
+<text x="421.5" y="1009" font-size="12" fill="#FFFFFF" font-weight="bold" text-anchor="middle">TRADE</text>
+<text x="463.5" y="1009" font-size="14" fill="#374151">different, with a price</text>
+<text x="24" y="1041" font-size="18" fill="#4338CA" font-weight="bold">STILL OPEN in Gateway API, on any implementation</text>
+<rect x="24.0" y="1055" width="220.8" height="126" rx="8" fill="#EEF2FF" stroke="#4338CA" stroke-width="1.5"/>
+<text x="36.0" y="1081" font-size="14" fill="#3730A3" font-weight="bold">Timeouts and retries</text>
+<text x="36.0" y="1105" font-size="13.5" fill="#1F2937">In the spec, but optional</text>
+<text x="36.0" y="1124" font-size="13.5" fill="#1F2937">to implement. NGF reports</text>
+<text x="36.0" y="1143" font-size="13.5" fill="#1F2937">UnsupportedField and points</text>
+<text x="36.0" y="1162" font-size="13.5" fill="#1F2937">you to its own policies.</text>
+<rect x="256.8" y="1055" width="220.8" height="126" rx="8" fill="#EEF2FF" stroke="#4338CA" stroke-width="1.5"/>
+<text x="268.8" y="1081" font-size="14" fill="#3730A3" font-weight="bold">Rate limits, auth, upstreams</text>
+<text x="268.8" y="1105" font-size="13.5" fill="#1F2937">Not in Gateway API. They</text>
+<text x="268.8" y="1124" font-size="13.5" fill="#1F2937">live in vendor policy CRDs</text>
+<text x="268.8" y="1143" font-size="13.5" fill="#1F2937">(NGF: gateway.nginx.org).</text>
+<rect x="489.6" y="1055" width="220.8" height="126" rx="8" fill="#EEF2FF" stroke="#4338CA" stroke-width="1.5"/>
+<text x="501.6" y="1081" font-size="14" fill="#3730A3" font-weight="bold">Policy attachment</text>
+<text x="501.6" y="1105" font-size="13.5" fill="#1F2937">Still a pattern, not an</text>
+<text x="501.6" y="1124" font-size="13.5" fill="#1F2937">object. Hard to see from a</text>
+<text x="501.6" y="1143" font-size="13.5" fill="#1F2937">route which policies apply</text>
+<text x="501.6" y="1162" font-size="13.5" fill="#1F2937">to it.</text>
+<rect x="722.4000000000001" y="1055" width="220.8" height="126" rx="8" fill="#EEF2FF" stroke="#4338CA" stroke-width="1.5"/>
+<text x="734.4000000000001" y="1081" font-size="14" fill="#3730A3" font-weight="bold">Shared hostnames</text>
+<text x="734.4000000000001" y="1105" font-size="13.5" fill="#1F2937">allowedRoutes picks</text>
+<text x="734.4000000000001" y="1124" font-size="13.5" fill="#1F2937">namespaces, not paths. No</text>
+<text x="734.4000000000001" y="1143" font-size="13.5" fill="#1F2937">path delegation like NIC's</text>
+<text x="734.4000000000001" y="1162" font-size="13.5" fill="#1F2937">VirtualServerRoute.</text>
+<rect x="955.2" y="1055" width="220.8" height="126" rx="8" fill="#EEF2FF" stroke="#4338CA" stroke-width="1.5"/>
+<text x="967.2" y="1081" font-size="14" fill="#3730A3" font-weight="bold">Migration tooling</text>
+<text x="967.2" y="1105" font-size="13.5" fill="#1F2937">ingress2gateway can't</text>
+<text x="967.2" y="1124" font-size="13.5" fill="#1F2937">translate snippets or some</text>
+<text x="967.2" y="1143" font-size="13.5" fill="#1F2937">timeout and body-size</text>
+<text x="967.2" y="1162" font-size="13.5" fill="#1F2937">annotations.</text>
+<rect x="24" y="1199" width="1152" height="46" rx="8" fill="#1F2937" stroke="#1F2937" stroke-width="1.5"/>
+<text x="600.0" y="1228" font-size="14.5" fill="#FFFFFF" font-weight="bold" text-anchor="middle">BIG-IP lens: NIC is like CIS and TMM in one box. NGF is CIS plus a separate data plane, with a control plane you now have to keep available.</text>
+<text x="24" y="1265" font-size="12.5" fill="#6B7280">Measured on kind, Kubernetes 1.37: NIC 5.8.0 and NGF 2.9.2 on open source NGINX 1.31.</text>
+</svg>
