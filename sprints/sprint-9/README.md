@@ -50,11 +50,14 @@ The web apps are Sprint 8's Python program (`lab/app.py`): JSON naming the app, 
 cd /srv/nginx-journey/sprints/sprint-9/lab
 ./lab.sh up                  # cluster, certificates, apps, Gateway API CRDs, both controllers (Day 1: ./lab.sh up --no-ngf)
 source helpers.sh            # in every new terminal
+./lab.sh heal                # after a host or Docker restart, before anything else: keeps your work
 ./lab.sh reset               # between days: removes Gateway API objects, NGF policies, NIC resources and your Secrets; restores apps and both controllers
 ./lab.sh down                # deletes the cluster
 ```
 
-**Memory:** about 2.6 GB for the three nodes with both controllers. Two kind clusters at once need more inotify instances than Ubuntu's default: `./lab.sh up` raises `fs.inotify.max_user_instances` to 512 and `max_user_watches` to 524288 until the next reboot, and says so.
+**Memory:** about 2.6 GB for the three nodes with both controllers. Two kind clusters at once need more inotify instances than Ubuntu's default: `./lab.sh up` raises `fs.inotify.max_user_instances` to 512 and `max_user_watches` to 524288 until the next reboot, and says so. To keep them across reboots, put both settings in a file under `/etc/sysctl.d/`.
+
+**After a reboot:** run `./lab.sh heal` before anything else. Docker can give the kind nodes new IP addresses, and kind's network agent (kindnet) can keep the old one. Then new pods on that node get no network, and DNS, kube-proxy, the controllers or the tracker can be left crash-looping. `heal` raises the inotify limits if needed, restarts kindnet, kube-proxy and CoreDNS in that order, recreates pods that got an address from the wrong node's range or aren't Ready, and runs `check`. Your Gateways, routes and other resources stay. `check` reports a kindnet pod still using an old node IP.
 
 **Generated on the first `up` (owner-only, not in git):** `lab/certs/` (the Copperline Lab CA, `copperline.crt` for `transit.copperline.test` and `*.copperline.test`, and `fares.crt` for `fares.copperline.test`), `lab/secrets/htpasswd` (`dispatcher` / `radio-check`). Your own files go in **`lab/work/`**, which git ignores.
 

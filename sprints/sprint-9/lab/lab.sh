@@ -49,7 +49,7 @@ inotify() {
   watches=$(sysctl -n fs.inotify.max_user_watches 2>/dev/null || echo 0)
   if [ "$inst" -lt 512 ] || [ "$watches" -lt 524288 ]; then
     sysctl -qw fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288 \
-      && ok "raised fs.inotify.max_user_instances to 512 and max_user_watches to 524288 (until reboot; kind's documented fix)" \
+      && ok "raised fs.inotify.max_user_instances to 512 and max_user_watches to 524288 (until reboot: to keep it, put both in /etc/sysctl.d/; kind's documented fix)" \
       || bad "couldn't raise the inotify limits (run as root); a second kind cluster may fail to start"
   fi
 }
@@ -157,6 +157,65 @@ up() {
   check
 }
 
+# Pods whose IP is outside their node's pod range (kindnet handed out another node's range): "ns name ip node".
+stray_pods() {
+  local cidrs; cidrs=$($K get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.spec.podCIDR}{"\n"}{end}')
+  $K get pods -A -o jsonpath='{range .items[?(@.status.podIP)]}{.metadata.namespace} {.metadata.name} {.status.podIP} {.spec.nodeName} {.spec.hostNetwork}{"\n"}{end}' |
+    awk -v cidrs="$cidrs" '
+      function ip2n(ip,  a) { split(ip, a, "."); return ((a[1]*256 + a[2])*256 + a[3])*256 + a[4] }
+      BEGIN { n = split(cidrs, l, "\n"); for (i = 1; i <= n; i++) { split(l[i], f, " "); split(f[2], c, "/"); net[f[1]] = ip2n(c[1]); size[f[1]] = 2^(32 - c[2]) } }
+      $5 != "true" && ($4 in net) && $3 ~ /^[0-9.]+$/ { x = ip2n($3); if (x < net[$4] || x >= net[$4] + size[$4]) print $1, $2, $3, $4 }'
+}
+
+# kindnet pods (host network) whose IP isn't their node's current IP: "pod podIP node nodeIP".
+stale_kindnet() {
+  local nodeips; nodeips=$($K get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.status.addresses[?(@.type=="InternalIP")].address}{"\n"}{end}')
+  $K -n kube-system get pods -l app=kindnet -o jsonpath='{range .items[*]}{.metadata.name} {.status.podIP} {.spec.nodeName}{"\n"}{end}' |
+    awk -v nodeips="$nodeips" 'BEGIN { n = split(nodeips, l, "\n"); for (i = 1; i <= n; i++) { split(l[i], f, " "); ip[f[1]] = f[2] } }
+      ($3 in ip) && $2 != ip[$3] { print $1, $2, $3, ip[$3] }'
+}
+
+# Delete pods by label, wait until the old ones are gone, then until the new ones are Ready (so each step really follows the last).
+restart_ready() {
+  $K -n "$1" delete pod -l "$2" --timeout=90s >/dev/null 2>&1
+  sleep 2
+  $K -n "$1" wait --for=condition=Ready pod -l "$2" --timeout=120s >/dev/null 2>&1
+}
+
+# After a host or Docker restart: the node containers come back, but kind's networking can come back wrong.
+heal() {
+  need_cluster
+  say "Healing the cluster after a restart (keeps everything you created)"
+  inotify
+  $K wait --for=condition=Ready nodes --all --timeout=120s >/dev/null 2>&1 && ok "nodes Ready" || bad "nodes not Ready after 120 s (is Docker running?)"
+  local s; s=$(stale_kindnet)
+  [ -n "$s" ] && echo "  --   kindnet with an old node IP (pod podIP node nodeIP): $s"
+  echo "  --   restarting kindnet, kube-proxy and CoreDNS, in that order"
+  restart_ready kube-system app=kindnet && ok "kindnet restarted (pod routes and each node's pod range)" || bad "kindnet not ready"
+  restart_ready kube-system k8s-app=kube-proxy && ok "kube-proxy restarted (Service addresses)" || bad "kube-proxy not ready"
+  restart_ready kube-system k8s-app=kube-dns && ok "CoreDNS restarted (cluster DNS)" || bad "CoreDNS not ready"
+  local strays; strays=$(stray_pods)
+  if [ -n "$strays" ]; then
+    echo "  --   pods with an address from another node's range, recreating:"
+    echo "$strays" | while read -r ns name ip node; do echo "       $ns/$name $ip on $node"; $K -n "$ns" delete pod "$name" --wait=false >/dev/null; done
+  fi
+  # Then anything not Ready, control planes before what depends on them.
+  local ns notready
+  for ns in nginx-gateway nginx-ingress nginx-plus transit fares assist $($K get pods -A -l gateway.networking.k8s.io/gateway-name -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' | sort -u); do
+    $K get ns "$ns" >/dev/null 2>&1 || continue
+    notready=$($K -n "$ns" get pods -o jsonpath='{range .items[*]}{.metadata.name} {.status.conditions[?(@.type=="Ready")].status} {.status.phase}{"\n"}{end}' | awk '$2 != "True" && $3 != "Succeeded" {print $1}')
+    [ -z "$notready" ] && continue
+    echo "  --   $ns: recreating pods that aren't Ready: $(echo $notready)"
+    $K -n "$ns" delete pod $notready --wait=false >/dev/null
+    [ "$ns" = nginx-gateway ] && $K -n nginx-gateway wait --for=condition=Available deploy --all --timeout=120s >/dev/null 2>&1
+  done
+  echo "  --   waiting for deployments"
+  for ns in nginx-gateway nginx-ingress transit fares $($K get deploy -A -l gateway.networking.k8s.io/gateway-name -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' | sort -u); do
+    $K get ns "$ns" >/dev/null 2>&1 && $K -n "$ns" wait --for=condition=Available deploy --all --timeout=240s >/dev/null 2>&1
+  done
+  check
+}
+
 check() {
   need_cluster
   local fails=0
@@ -167,6 +226,8 @@ check() {
     local r; r=$($K -n ${d%/*} get deploy ${d#*/} -o jsonpath='{.status.readyReplicas}/{.spec.replicas}' 2>/dev/null)
     [ -n "$r" ] && [ "${r%/*}" = "${r#*/}" ] && ok "deployment $d $r ready" || { bad "deployment $d: ${r:-missing} ready"; fails=1; }
   done
+  local sk; sk=$(stale_kindnet)
+  [ -z "$sk" ] && ok "kindnet on every node uses the node's current IP" || { bad "kindnet with an old node IP ($sk): new pods on that node get no network (./lab.sh heal)"; fails=1; }
   local ips unreach
   local live='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.status.podIP}} {{end}}{{end}}'
   ips=$($K get pods -n transit -l 'app in (web,arrivals,dispatch)' -o go-template="$live" 2>/dev/null)
@@ -174,7 +235,7 @@ check() {
   unreach=$($K -n transit exec client -- sh -c "for ip in $ips; do curl -s -m 2 -o /dev/null http://\$ip:8080/healthz || echo \$ip; done" 2>/dev/null | tr '\n' ' ')
   if [ -z "${ips// /}" ]; then bad "no app pods found to probe"; fails=1
   elif [ -z "$unreach" ]; then ok "every app pod answers from the client pod (pod network across nodes)"
-  else bad "pods unreachable from the client pod: $unreach(after a host or Docker restart: ./lab.sh down && ./lab.sh up)"; fails=1; fi
+  else bad "pods unreachable from the client pod: $unreach(after a host or Docker restart: ./lab.sh heal)"; fails=1; fi
   $K -n certs get secret copperline-tls >/dev/null 2>&1 && ok "Secret certs/copperline-tls (the security team's certificate)" || { bad "Secret certs/copperline-tls missing"; fails=1; }
   if [ -n "$(nic_pod)" ]; then
     local c; c=$(curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:8103/)
@@ -387,6 +448,7 @@ plus() {
 case "${1:-help}" in
   up)      shift; up "$@" ;;
   check)   check ;;
+  heal)    heal ;;
   crds)    need_cluster; crds ;;
   ngf)     need_cluster; shift; ngf_install "$@" ;;
   nic)     need_cluster; nic_install ;;
@@ -405,6 +467,7 @@ case "${1:-help}" in
 ./lab.sh up [--no-ngf]   create the cluster (if needed), lab certs, the apps, NGINX Ingress Controller and
                          NGINX Gateway Fabric (Day 1: --no-ngf, you install Gateway Fabric by hand)
 ./lab.sh check           is everything ready?
+./lab.sh heal            after a host or Docker restart: fix kind's networking and restart broken pods (keeps your work)
 ./lab.sh crds | ngf | nic   install the Gateway API CRDs / Gateway Fabric / NGINX Ingress Controller (or re-apply its values)
 ./lab.sh reset           remove your Gateways, routes, policies, Ingresses, VirtualServers and secrets; restore apps and both controllers
 ./lab.sh conf [FILE|DIR/FILE|-T] [NS/GATEWAY]   Gateway Fabric's NGINX config for a Gateway (default edge/copperline)
