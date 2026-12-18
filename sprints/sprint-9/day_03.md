@@ -157,7 +157,7 @@ Two test files, and NGINX's default first:
 head -c 2000000 /dev/zero > work/2mb.bin; head -c 6000000 /dev/zero > work/6mb.bin
 for p in / /fares; do echo "$p  2 MB: $(gc $p --data-binary @work/2mb.bin)"; done
 ```
-`413` everywhere: neither NGF nor NIC sets `client_max_body_size`, so NGINX's default of 1 MB applies. The platform team allows 3 MB on the whole Gateway, and the fares team 8 MB on their route:
+**Expected:** `413` everywhere: neither NGF nor NIC sets `client_max_body_size`, so NGINX's default of 1 MB applies. The platform team allows 3 MB on the whole Gateway, and the fares team 8 MB on their route:
 ```yaml
 # file: lab/work/day3-body.yaml
 apiVersion: gateway.nginx.org/v1alpha1
@@ -304,7 +304,7 @@ kubectl apply -f work/day3-arrivals.yaml
 st httproute arrivals -n transit
 timed gw '/arrivals/slow/a?ms=9000'
 ```
-`Accepted=True UnsupportedField: … spec.rules[0].timeouts: Forbidden: Timeouts, spec.rules[0].retry: Forbidden: Retry`, and `200 after 9 s`. Remove the five lines from `timeouts:` through `codes: [500]` and try NGF's own policy:
+**Expected:** `Accepted=True UnsupportedField: … spec.rules[0].timeouts: Forbidden: Timeouts, spec.rules[0].retry: Forbidden: Retry`, and `200 after 9 s`. Remove the five lines from `timeouts:` through `codes: [500]` and try NGF's own policy:
 ```yaml
 # file: lab/work/day3-proxysettings.yaml
 apiVersion: gateway.nginx.org/v1alpha1
@@ -375,7 +375,7 @@ st snippetsfilter arrivals-upstream -n transit; st httproute arrivals -n transit
 timed gw '/arrivals/slow/d?ms=9000'; timed gw '/arrivals/slow/e?ms=9000'; timed gw '/arrivals/slow/f?ms=3000'
 nconf http.conf | grep -n SnippetsFilter
 ```
-`504 after 5 s` twice, and the 3-second answer still gets through. If the filter shows no status, it was created before snippets were enabled: apply it again after the Helm upgrade.
+**Expected:** `504 after 5 s` twice, and the 3-second answer still gets through. If the filter shows no status, it was created before snippets were enabled: apply it again after the Helm upgrade.
 
 <details>
 <summary>The snippet fixed it. Why is "off by default, and only through Helm" the right design, and what do you lose by using it?</summary>
@@ -427,7 +427,7 @@ nconf http.conf | sed -n '/^upstream transit_arrivals_80/,/^}/p' | grep server
 pod-stats arrivals; for i in $(seq 60); do gc /arrivals; done | sort | uniq -c; pod-stats arrivals
 pod-fail arrivals off
 ```
-`server … max_fails=1 fail_timeout=30s` on every arrivals pod, and the broken pod's `served` counter barely moves.
+**Expected:** `server … max_fails=1 fail_timeout=30s` on every arrivals pod, and the broken pod's `served` counter barely moves.
 
 ### Activity 3.7: A Rolling Restart, and What a Long failTimeout Costs (6 min)
 `arrivals-v1` still has Sprint 8's starter pod spec: no readiness probe, no `preStop`. Restart it under steady POSTs:

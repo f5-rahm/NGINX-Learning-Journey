@@ -144,6 +144,57 @@ What it looked like in this run (NIC 5.8.0), useful for spotting it elsewhere:
 
 ---
 
+### Day 2: AND/OR in HTTPRoute matches (KEY for the Day 2 recap)
+The user flagged the AND/OR flexibility. Inside one `match`, path, headers, query parameters and method are ANDed. Several `matches` in one rule are ORed, and every alternative goes to the same `backendRefs`. NIC's VirtualServer ANDs the conditions inside one `matches` entry, but each entry carries its own action, so an OR means repeating the action, and the **first** entry that matches wins. NGF ignores the order routes and matches are written in: the most specific match wins across all routes on the host (oldest route on a tie). That's the same rule behind the cross-namespace overreach in 1.3.
+Seen in the user's 3.3 config: NGF gets most-specific-wins by **sorting at config time**. The control plane writes `matches.json` in precedence order (header Exact, cookie regex, then `any: true` for the weighted rule), and `httpmatches.js` walks it **first match wins** at request time, then `internalRedirect`s to `/_ngf-internal-ruleN-routeM`. NIC does the same job with chained `map`s (one per condition, then a map over the concatenated results) and `split_clients`.
+
+### Day 2: Header value case sensitivity (KEY for the Day 2 recap)
+The user flagged the change in case sensitivity. Header **names** are case-insensitive on both. Header **values**: an `Exact` match on NGF is case-sensitive (`X-Canary: ALWAYS` doesn't match `always`), while NIC's maps compare case-insensitively (cookie values too). A canary keyed on a header value can stop matching after a NIC → NGF move, with nothing reporting it. Fix it in the route (`RegularExpression` with `(?i)`, or several matches) or make clients consistent.
+Where the case sensitivity comes from: `httpmatches.js` checks Exact with `values.includes(value)` (a plain JavaScript string comparison) and RegularExpression with `new RegExp(value)`, so NGF's regex syntax is njs's, not NGINX's `~`. Tested with njs 1.0.2 in the data plane pod: `(?i)(^|;\s*)canary=always(;|$)` matches `canary=Always`, and `(?i:always)` matches `ALWAYS`. Regex flavor is implementation-specific in Gateway API, so recheck on other implementations.
+User's run (3.3, 2026-12-18): NGF `always` v2=5, `ALWAYS` v1=5, cookie `canary=always` v2=5, `canary=Always` v1=5; NIC v2=5 for all four. No header, 100 requests: v1=87 v2=13 on both.
+
+### Day 2: What about HTTP/3? (asked at 1.5)
+Neither controller offers HTTP/3 in this lab's versions (NIC 5.8.0, NGF 2.9.2), checked on the running cluster:
+- **The NGINX binaries could do it:** both data planes are built `--with-http_v3_module`. The gap is in the controllers, not NGINX.
+- **Gateway API:** no HTTP/3 in the spec. Listener `protocol` is HTTP, HTTPS, TLS, TCP or UDP (plus implementation-specific `domain/Name` values), and nothing advertises `Alt-Svc`. NGF's `NginxProxy` has `disableHTTP2` but no HTTP/3 or QUIC field, and the Service NGF provisions for a Gateway is TCP only.
+- **NIC:** no ConfigMap key, VirtualServer field or Policy for HTTP/3; the `http3`/`quic` strings in the controller binary come from Go's TLS library. It would take a custom template or snippets (`listen 443 quic`, `add_header Alt-Svc`), plus a UDP 443 port on the controller Service: untested here, and snippets are off in this lab.
+- **Where HTTP/3 usually ends:** in front of the cluster (a load balancer or CDN tier) or on a standalone NGINX, which is how Sprint 3 did it on the host. Upstream traffic from NGINX is HTTP/1.1 or h2c (gRPC) either way.
+- Kind side note: this lab's host-port mappings are TCP, so UDP 443 wouldn't reach the cluster without changing `kind.yaml`.
+
+### Day 2: Cross-team mapping as a choke point (asked at 3.1; KEY for the Day 2 recap, lead with "walking the chain")
+The user noticed that teams which don't own everything must share names to wire resources together (Gateway name + `sectionName`, Secret name + namespace, ReferenceGrant `from`/`to`), and that this looks like a choke point for administration and troubleshooting. Seen in 3.1: the symptom shows on the transit team's route (`InvalidListener`), the cause is on the platform team's listener (`RefNotPermitted`), and only the security team can fix it.
+Common practices:
+- **Remove the hand-off where you can:** cert-manager's Gateway support issues the certificate into the Gateway's own namespace (no ReferenceGrant to `certs`); a ListenerSet per team lets the team own its hostname and certificate.
+- **Label-based contracts:** `allowedRoutes` on a team label (e.g. `copperline.test/edge-access: "true"`) instead of namespace names, so onboarding is labelling a namespace, not editing the Gateway.
+- **Published contract + GitOps:** the platform team documents Gateway, listener names and hostnames per team; resources live in Git (platform repo, tenant repos, security repo), and a ReferenceGrant is a pull request to its owner. Templates (Helm/Kustomize bases, portal scaffolding) fill in `parentRefs` correctly.
+- **Admission policy closes the gaps Gateway API leaves (1.3):** ValidatingAdmissionPolicy (CEL, built in), Kyverno or Gatekeeper for hostname and path ownership per namespace, a required `sectionName`, and limits on who may grant Secrets.
+- **Troubleshooting is a graph walk:** route → parentRef → listener → certificateRef/backendRef → ReferenceGrant. Read the route status, then the Gateway's listener status. Alert on conditions (kube-state-metrics custom-resource config exporting `Accepted`/`ResolvedRefs`/`Programmed`). Gateway API's `gwctl` aimed to show this graph and the effective policies; check its maintenance status before relying on it.
+- The NIC alternative isn't free either: it avoids the grant by copying the key into each namespace (more copies to rotate and protect) and delegates by path, which also needs coordination.
+
+### Day 2: HTTPRoute vs iRule, LTM policy and Distributed Cloud HTTP LB (BIG-IP aside)
+The user compared HTTPRoute to an iRule, a local traffic policy or a Distributed Cloud HTTP load balancer.
+- **Closest match: an LTM local traffic policy.** Declarative conditions (host, path, header, method) and actions (forward to pool, redirect, rewrite, header changes). Gateway API's precedence works like a policy using the best-match strategy, not first-match: most specific wins, whatever order the rules are written in.
+- **As a routing iRule, yes** (user's clarification: `HTTP::` commands in `HTTP_REQUEST`). An HTTPRoute is that iRule as data: `HTTP::host`/`HTTP::path`/`HTTP::header`/`HTTP::method`/`HTTP::query` tests → `matches`; `pool` → `backendRefs`; `HTTP::redirect` → RequestRedirect; `HTTP::uri` → URLRewrite; `HTTP::header insert/replace/remove` → RequestHeaderModifier; response header edits that needed `HTTP_RESPONSE` → ResponseHeaderModifier in the same rule. Deltas: (1) an `if/elseif` chain is first-match in the author's order, HTTPRoute is most-specific-wins across every team's routes on the host; (2) Tcl `eq` is case-sensitive too, but an iRule writer could `string tolower`, an Exact match can't (use a `(?i)` regex); (3) only the listed request attributes: no client IP, data groups, variables or `HTTP::respond`-style logic. Past that, the escape hatches are SnippetsFilter or njs (NIC: snippets, njs).
+- **Distributed Cloud HTTP LB:** similar shape (domains, routes, origin pools with weights), but one object, one owner. Gateway API splits it: listener, port and certificate on the Gateway (platform team), routes in HTTPRoutes (app teams).
+- **The real delta is the direction of attachment.** On BIG-IP the virtual server's owner attaches the policy or iRule. In Gateway API the route attaches itself through `parentRefs`, and the listener only decides which namespaces may do that (`allowedRoutes`). Gateway ≈ virtual server + client SSL profile; backendRefs ≈ pools whose members come from the Service's endpoints.
+- **Weights:** `backendRefs[].weight` splits across Services (pools); an LTM policy doesn't do a percentage split between pools (that usually took an iRule or member ratios).
+
+### Day 2: NGF fills in a fixed njs program from your YAML (KEY for the Day 2 recap)
+The user hadn't known NGF's config includes njs. What they flagged: the **template being populated**, and the **NIC vs NGF** difference.
+- NGF doesn't write JavaScript. `httpmatches.js` is fixed code in the data plane image (`/usr/lib/nginx/modules/njs/`, `js_import` in `nginx.conf`). From your Gateway and HTTPRoutes the control plane generates `conf.d/http.conf` (locations, `set $match_key`, `js_content httpmatches.redirect`, `/_ngf-internal-…` locations, `split_clients`, upstreams) and `conf.d/matches.json` (conditions sorted by precedence, loaded once by `js_preload_object matches from …`), pushes both over the agent gRPC connection, and reloads. YAML → data for a fixed program, not code.
+- njs only when a path has header, query or method conditions; a path-only rule is a plain `location`.
+- Behavior details (case-sensitive Exact, JavaScript regex syntax) live in the script, not the spec: other Gateway API implementations may differ.
+- **NIC vs NGF:** NIC does the same matching with no njs: chained `map` blocks + `split_clients`, all in one generated `.conf`. To troubleshoot NGF you read two files (`http.conf` for where a request goes, `matches.json` for which conditions it must meet); for NIC, one. Same Sprint 6 pattern (`js_import`, `js_content`, `r.internalRedirect()`), with the config written for you.
+
+### Day 2: Why reflection hangs behind a GRPCRoute header match (asked at 3.7)
+- `grpcurl` without a `.proto` makes a reflection call (`ServerReflectionInfo`) before the real call; `list` is only that call. Reflection is **bidirectional**: the client asks, waits for the answer, asks again, all on one stream, so its request body isn't finished until the conversation is.
+- Without matches: `location /` is plain `grpc_pass`, which forwards the body as it arrives, so every call shape works.
+- With a header match: `location /` runs `js_content httpmatches.redirect` first. njs's `js_content` waits for the **full request body** before the request is routed. Unary/server-streaming clients send one message and close their side → routed → works. Bidirectional/client-streaming clients wait for a response before sending more → nobody moves → `DeadlineExceeded` after grpcurl's 10 s. The reflection call has no `x-canary` header and still hangs: njs applies to the whole `location /`.
+- `grpcp` (`.proto` file) skips reflection → only unary/server-streaming calls → works.
+- NIC: `map`s are worked out from the headers alone, before the body is read; `grpc_pass` forwards the body as it arrives → no hang.
+- What breaks on NGF 2.9.2: reflection-based tooling (grpcurl, Postman, grpcui) and any client-streaming/bidirectional method on that hostname. Unary, server-streaming and gRPC health checks are fine. Workarounds: method matches (plain `location`, no njs), streaming services on a hostname without header rules, `.proto` files for tooling, weight-based canaries (`split_clients`, no njs).
+- Ties to the njs-template KEY point: the njs step decides on the whole request.
+
 ## Day 1
 
 ### Day 1 run (user's cluster, 2026-12-17)
@@ -161,3 +212,21 @@ What it looked like in this run (NIC 5.8.0), useful for spotting it elsewhere:
 
 ### Day 1: Quiz
 * **6/10 on the first attempt, 9/10 on the retake.** On the first attempt the user misread one question, missed two on Gateway logging and specs, and missed one on routing. Question IDs weren't given.
+
+## Day 2
+
+### Day 2 run (user's cluster, 2026-12-18)
+* **Pre-flight, host rebooted:** the runtime inotify limit had gone back to 128, so kube-proxy, NIC and the tracker crash-looped (`fsnotify watcher init: too many open files`). Then CoreDNS was stuck (`Plugins not ready: "kubernetes"`) because it started before kube-proxy. Fixed with `sysctl` + pod restarts, CoreDNS first. The inotify limit is now persistent: `/etc/sysctl.d/90-nginx-journey-inotify.conf`.
+* **3.1, second reboot effect:** Docker gave the kind nodes new IPs (control plane .6 → .5, worker2 took .6). kindnet restarted in place and kept the old host IP, so the control-plane node handed out worker2's pod range (10.244.1.x). The new data plane pod there couldn't reach DNS (`lookup ngf-nginx-gateway-fabric… i/o timeout`), never got its config, and `rollout status` waited forever. `./lab.sh check` didn't notice, because older pods were fine. Fix: delete the kindnet pods, then the pods with wrong-range IPs. Planned: `./lab.sh heal` + a kindnet IP check.
+* **3.2:** "between `scheme` and `statusCode`" read as a rule; YAML keys have no order. Reworded.
+* **3.3:** results in the case-sensitivity Q&A above (87/13 on both controllers).
+* **3.7:** the expected-result line (`grpc_pass grpc://…`) was pasted into the shell as a command. All 11 such lines in the Sprint 9 guides now start with **Expected:**. The canary step's fragment ("first entry under rules") led to stray lines under `hostnames`; the guide now gives the whole file.
+* **3.7 output notes:** `Locate` and `Follow` landed on different pods; all three `Follow` messages came from one pod (load balancing per call, not per message). `x-forwarded-for: 10.244.0.1` is the node's pod-network address (NodePort), not the client. `grpc-error-pages.conf` maps NGINX errors to `grpc-status` (502/503/504/429 → Unavailable, 404 → Unimplemented, 408 → Deadline exceeded).
+
+### Day 2: For the recap (user's notes)
+* Key points the user flagged: (1) AND/OR matching, most specific wins vs NIC's first match; (2) header values case-sensitive on NGF, not on NIC; (3) cross-team name mapping as a choke point → **walking the chain**; (4) NGF fills in a fixed njs program (`httpmatches.js`) from YAML: `http.conf` + `matches.json`, vs NIC's `map`s.
+* Infographics (two, shared separately): `one-request-two-answers.svg/.png` (points 1, 2, 4 + gRPC body wait, measured 3.3 results) and `walking-the-chain.svg/.png` (point 3, the 3.1 failure hop by hop, NIC + BIG-IP bands). Recap `day02_recap.md` = two self-contained posts. Generator: `infographics/` (`render.sh` redraws both; fonts and rsvg-convert come from the `s8-svgrender:local` image, built if missing).
+* Also available: HTTP/3 (neither controller), BIG-IP mapping (HTTPRoute ≈ a routing iRule as data / LTM policy with best-match), gRPC reflection hang.
+
+### Day 2: Quiz
+* **9/10.** The one miss was a RequestRedirect question (ID not given; the bank's two are s9d2q08, `sectionName: http` vs `https`, and s9d2q10, the `Location` for `scheme: https` + `statusCode: 301`).

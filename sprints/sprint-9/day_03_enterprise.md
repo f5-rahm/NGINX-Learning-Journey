@@ -689,7 +689,7 @@ For a real model server, the pool's choice is better: after the first request, t
 curl -s -i -H 'Host: assist.copperline.test' -H 'Content-Type: application/json' \
   -d '{"model":"no-such-model","prompt":"hi","max_tokens":5}' http://127.0.0.1:8101/v1/completions | head -1
 ```
-`404`, with no `X-Inference-Pod`: the EPP read the request body, found no pod serving that model or adapter, and the request never reached a model server.
+**Expected:** `404`, with no `X-Inference-Pod`: the EPP read the request body, found no pod serving that model or adapter, and the request never reached a model server.
 
 ### Activity 3.4: The Endpoint Picker Goes Away (6 min)
 ```bash

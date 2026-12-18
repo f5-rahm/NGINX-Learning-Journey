@@ -172,7 +172,7 @@ st httproute transit -n transit
 gh / | head -2
 nconf | sed -n '/secrets/,/stream/p'
 ```
-`HTTP/2 200`: NGF's listeners speak HTTP/2 without being asked. The data plane now holds `secrets/ssl_keypair_certs_copperline-tls.pem`, named after the namespace and Secret it came from.
+**Expected:** `HTTP/2 200`: NGF's listeners speak HTTP/2 without being asked. The data plane now holds `secrets/ssl_keypair_certs_copperline-tls.pem`, named after the namespace and Secret it came from.
 
 Now NIC, given the same Secret where it lives:
 ```yaml
@@ -200,7 +200,7 @@ kubectl apply -f work/day2-nic-vs.yaml
 kubectl -n transit get vs transit
 kubectl -n transit describe vs transit | sed -n '/Events/,$p'
 ```
-`Invalid`: `spec.tls.secret` must be a plain name in the VirtualServer's namespace. With NIC, the transit team needs its **own copy** of the key:
+**Expected:** `Invalid`: `spec.tls.secret` must be a plain name in the VirtualServer's namespace. With NIC, the transit team needs its **own copy** of the key:
 ```bash
 # host, lab/
 kubectl -n transit create secret tls copperline-tls --cert=certs/copperline.crt --key=certs/copperline.key
@@ -235,7 +235,7 @@ kubectl apply -f work/day2-redirect.yaml
 ghttp transit.copperline.test '/x?y=1' | grep -iE '^(HTTP|location)'
 ihttp transit.copperline.test '/x?y=1' | grep -iE '^(HTTP|location)'
 ```
-Both send `https://transit.copperline.test/x?y=1`: the standard HTTPS port. In this lab HTTPS is on host port 8102, so a browser following it would fail. On NGF, add `port: 8102` under `requestRedirect` (between `scheme` and `statusCode`), apply, and look again:
+Both send `https://transit.copperline.test/x?y=1`: the standard HTTPS port. In this lab HTTPS is on host port 8102, so a browser following it would fail. On NGF, add `port: 8102` under `requestRedirect` (any position, indented like `scheme`: YAML keys have no order), apply, and look again:
 ```bash
 # host, lab/
 kubectl apply -f work/day2-redirect.yaml
@@ -484,7 +484,7 @@ spec:
 kubectl apply -f work/day2-listenerset.yaml
 st listenerset fares -n fares
 ```
-`NotAllowed`: a Gateway accepts no ListenerSets until its owner says which namespaces may add them. In `lab/work/day2-gateway.yaml`, add under `spec:` (before `listeners:`):
+**Expected:** `NotAllowed`: a Gateway accepts no ListenerSets until its owner says which namespaces may add them. In `lab/work/day2-gateway.yaml`, add under `spec:` (before `listeners:`):
 ```yaml
 # file: lab/work/day2-gateway.yaml, in spec (same indentation as listeners)
   allowedListeners:
@@ -532,7 +532,7 @@ spec:
 kubectl apply -f work/day2-preview.yaml
 st httproute fares-preview -n transit; gc /fares-preview
 ```
-`RefNotPermitted`, `500`. The fares team's grant, in their namespace:
+**Expected:** `RefNotPermitted`, `500`. The fares team's grant, in their namespace:
 ```yaml
 # file: lab/work/day2-preview-grant.yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -579,16 +579,28 @@ grpc gw -d '{"vehicle":"bus-42"}' copperline.tracker.v1.Tracker/Locate
 grpc gw -d '{"vehicle":"bus-7","updates":3}' copperline.tracker.v1.Tracker/Follow | jq -c '{vehicle, lat, pod}'
 nconf http.conf | grep -vE '^\s*$|_set_header' | sed -n '/server_name tracker/,/^}/p'
 ```
-`grpc_pass grpc://transit_tracker_50051` on one `location /`. The stream sends three positions, a second apart, from one pod.
+**Expected:** `grpc_pass grpc://transit_tracker_50051` on one `location /`. The stream sends three positions, a second apart, from one pod.
 
-Now a canary for the tracker: calls with metadata `x-canary: always` go to v2. In `lab/work/day2-tracker.yaml`, add a rule **before** the existing one (directly under `rules:`):
+Now a canary for the tracker: calls with metadata `x-canary: always` go to v2. Replace `lab/work/day2-tracker.yaml` with this version, which adds a header rule **before** the existing one:
 ```yaml
-# file: lab/work/day2-tracker.yaml, first entry under rules
-  - matches:
+# file: lab/work/day2-tracker.yaml (whole file)
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata:
+  name: tracker
+  namespace: transit
+spec:
+  parentRefs:
+  - {name: copperline, namespace: edge, sectionName: https}
+  hostnames: ["tracker.copperline.test"]
+  rules:
+  - matches:                               # new: the canary rule
     - headers:
       - {name: x-canary, value: always}
     backendRefs:
     - {name: tracker-v2, port: 50051}
+  - backendRefs:                           # unchanged: everyone else
+    - {name: tracker, port: 50051}
 ```
 ```bash
 # host, lab/

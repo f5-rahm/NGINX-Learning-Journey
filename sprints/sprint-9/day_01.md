@@ -313,7 +313,7 @@ kubectl apply -f work/day1-gateway.yaml
 st httproute transit -n transit
 kubectl -n edge get gateway copperline -o jsonpath='{.status.listeners[0].attachedRoutes}{"\n"}'
 ```
-`Accepted=True`, and the listener reports 1 attached route. Day 2 replaces `from: All` with something safer. Now send the same paths through both controllers:
+**Expected:** `Accepted=True`, and the listener reports 1 attached route. Day 2 replaces `from: All` with something safer. Now send the same paths through both controllers:
 ```bash
 # host, lab/
 for p in /arrivals /arrivals/next /arrivalsboard /; do
