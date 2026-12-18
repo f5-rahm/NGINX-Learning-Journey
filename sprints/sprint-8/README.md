@@ -44,6 +44,7 @@ Every app is the same Python program (`lab/app.py`, mounted from a ConfigMap int
 cd /srv/nginx-journey/sprints/sprint-8/lab
 ./lab.sh up                  # cluster, certificates, apps, controller, then the ready check (Day 1: ./lab.sh up --no-nic)
 source helpers.sh            # in every new terminal
+./lab.sh heal                # after a host or Docker restart, before anything else: keeps your work
 ./lab.sh reset               # between days: removes your Ingresses/VirtualServers/Policies/Secrets, restores apps and controller
 ./lab.sh down                # deletes the cluster
 ```
@@ -63,7 +64,7 @@ source helpers.sh            # in every new terminal
 * The controller: `nconf`, `reloads`, `nlogs`.
 * Side quest: `pt`, `ptc`, `pwho`, `burst N MS plus`, `token SUB TIER [ROLES]`, `decode`, `papi /PATH`, `preloads`.
 
-**After the host or Docker restarts**, kind's pod network can come back broken: `./lab.sh check` reports pods unreachable from the client pod. Recreate the cluster with `./lab.sh down && ./lab.sh up`.
+**After the host or Docker restarts**, kind's pod network can come back broken. Docker can give the nodes new IP addresses while kind's network agent (kindnet) keeps the old one, and pods started meanwhile get another node's address range, so `./lab.sh check` reports pods unreachable from the client pod. Run `./lab.sh heal` first. It raises the inotify limits if needed, restarts kindnet, kube-proxy and CoreDNS in that order, recreates pods with stray addresses or that aren't Ready (a bare pod such as `client` is saved and created again), and runs `check`. Your resources stay. If `heal` doesn't fix it, recreate the cluster with `./lab.sh down && ./lab.sh up`. To keep the inotify limits across reboots (two kind clusters need them), put `fs.inotify.max_user_instances = 512` and `fs.inotify.max_user_watches = 524288` in a file under `/etc/sysctl.d/`.
 
 > **Version notes (verified with F5 NGINX Ingress Controller 5.8.0, Helm chart 2.9.0, nginx 1.31.9; NGINX Plus R37.3 / nginx 1.31.8; Kubernetes 1.37.0 on kind 0.33.0):**
 > * The controller's upstreams list **pod IPs** from EndpointSlices (no ClusterIP, no kube-proxy), with `random two least_conn` and `max_fails=1 fail_timeout=10s` by default, and `proxy_next_upstream error timeout` with **unlimited tries**.

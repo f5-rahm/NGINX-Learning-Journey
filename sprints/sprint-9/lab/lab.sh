@@ -182,6 +182,22 @@ restart_ready() {
   $K -n "$1" wait --for=condition=Ready pod -l "$2" --timeout=120s >/dev/null 2>&1
 }
 
+# Recreate pods in namespace $1 (names follow). Pods a controller owns come back by themselves; a bare pod
+# (like the lab's client) is saved first and created again, so heal never loses one.
+recreate_pods() {
+  local ns=$1; shift; [ $# -gt 0 ] || return 0
+  local n bare=() saved; saved=$(mktemp -d)
+  for n in "$@"; do
+    if [ -z "$($K -n "$ns" get pod "$n" -o jsonpath='{.metadata.ownerReferences}' 2>/dev/null)" ]; then
+      $K -n "$ns" get pod "$n" -o json | jq 'del(.metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp,
+        .metadata.managedFields, .metadata.generation, .status, .spec.nodeName)' > "$saved/$n.json" && bare+=("$n")
+    fi
+  done
+  $K -n "$ns" delete pod "$@" --timeout=90s >/dev/null 2>&1
+  for n in "${bare[@]}"; do $K -n "$ns" create -f "$saved/$n.json" >/dev/null && echo "       recreated bare pod $ns/$n"; done
+  rm -rf "$saved"
+}
+
 # After a host or Docker restart: the node containers come back, but kind's networking can come back wrong.
 heal() {
   need_cluster
@@ -197,7 +213,10 @@ heal() {
   local strays; strays=$(stray_pods)
   if [ -n "$strays" ]; then
     echo "  --   pods with an address from another node's range, recreating:"
-    echo "$strays" | while read -r ns name ip node; do echo "       $ns/$name $ip on $node"; $K -n "$ns" delete pod "$name" --wait=false >/dev/null; done
+    echo "$strays" | while read -r ns name ip node; do echo "       $ns/$name $ip on $node"; done
+    for ns in $(echo "$strays" | awk '{print $1}' | sort -u); do
+      recreate_pods "$ns" $(echo "$strays" | awk -v ns="$ns" '$1 == ns {print $2}')
+    done
   fi
   # Then anything not Ready, control planes before what depends on them.
   local ns notready
@@ -206,7 +225,7 @@ heal() {
     notready=$($K -n "$ns" get pods -o jsonpath='{range .items[*]}{.metadata.name} {.status.conditions[?(@.type=="Ready")].status} {.status.phase}{"\n"}{end}' | awk '$2 != "True" && $3 != "Succeeded" {print $1}')
     [ -z "$notready" ] && continue
     echo "  --   $ns: recreating pods that aren't Ready: $(echo $notready)"
-    $K -n "$ns" delete pod $notready --wait=false >/dev/null
+    recreate_pods "$ns" $notready
     [ "$ns" = nginx-gateway ] && $K -n nginx-gateway wait --for=condition=Available deploy --all --timeout=120s >/dev/null 2>&1
   done
   echo "  --   waiting for deployments"
