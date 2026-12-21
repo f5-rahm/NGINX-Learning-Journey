@@ -326,7 +326,25 @@ kubectl apply -f work/day3-arrivals.yaml
 st httproute arrivals -n transit
 timed gw '/arrivals/slow/a?ms=9000'
 ```
-**Expected:** `Accepted=True UnsupportedField: … spec.rules[0].timeouts: Forbidden: Timeouts, spec.rules[0].retry: Forbidden: Retry`, and `200 after 9 s`. Remove the five lines from `timeouts:` through `codes: [500]` and try NGF's own policy:
+**Expected:** `Accepted=True UnsupportedField: … spec.rules[0].timeouts: Forbidden: Timeouts, spec.rules[0].retry: Forbidden: Retry`, and `200 after 9 s`. Take the unsupported fields back out (replace the whole file):
+```yaml
+# file: lab/work/day3-arrivals.yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: arrivals
+  namespace: transit
+spec:
+  parentRefs:
+  - {name: copperline, namespace: edge}
+  hostnames: ["transit.copperline.test"]
+  rules:
+  - matches:
+    - path: {type: PathPrefix, value: /arrivals}
+    backendRefs:
+    - {name: arrivals, port: 80}
+```
+and try NGF's own policy, a new file:
 ```yaml
 # file: lab/work/day3-proxysettings.yaml
 apiVersion: gateway.nginx.org/v1alpha1
@@ -340,6 +358,7 @@ spec:
   timeout:
     read: 5s
 ```
+Apply both: the trimmed route and the new policy.
 ```bash
 # host, lab/
 kubectl apply -f work/day3-arrivals.yaml -f work/day3-proxysettings.yaml
@@ -382,12 +401,26 @@ spec:
       proxy_next_upstream error timeout;
       proxy_next_upstream_timeout 5s;
 ```
-In `lab/work/day3-arrivals.yaml`, give the rule a filter: directly under the `- path: {type: PathPrefix, value: /arrivals}` line, add:
+Then give the arrivals rule the filter (replace the whole file):
 ```yaml
-# file: lab/work/day3-arrivals.yaml, in the rule (same indentation as matches)
+# file: lab/work/day3-arrivals.yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: arrivals
+  namespace: transit
+spec:
+  parentRefs:
+  - {name: copperline, namespace: edge}
+  hostnames: ["transit.copperline.test"]
+  rules:
+  - matches:
+    - path: {type: PathPrefix, value: /arrivals}
     filters:
     - type: ExtensionRef
       extensionRef: {group: gateway.nginx.org, kind: SnippetsFilter, name: arrivals-upstream}
+    backendRefs:
+    - {name: arrivals, port: 80}
 ```
 ```bash
 # host, lab/
