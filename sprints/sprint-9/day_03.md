@@ -7,14 +7,36 @@
 
 ## 1. Concepts to Understand (15 Minutes)
 
-### 1.1 Policy Attachment
+### 1.1 Standard or NGF? Read the API Group
+Everything you apply today is a CRD. Gateway API isn't built into Kubernetes either: it's a set of CRDs you installed on Day 1. "Native" means **defined by the Gateway API project**, so every implementation reads it the same way. The API group tells you which side an object or field is on:
+
+| | Standard Gateway API (`gateway.networking.k8s.io`, v1.7.0) | NGF extension (`gateway.nginx.org`) |
+| :--- | :--- | :--- |
+| **Kinds** | GatewayClass, Gateway, HTTPRoute, ListenerSet, ReferenceGrant, and one standard policy, BackendTLSPolicy (not used this sprint) | ClientSettingsPolicy, RateLimitPolicy, ProxySettingsPolicy, UpstreamSettingsPolicy, AccessPolicy, AuthenticationFilter, SnippetsFilter, SnippetsPolicy, ObservabilityPolicy, WAFPolicy, plus NginxProxy and NginxGateway (control- and data-plane settings) |
+| **Route filters** | `RequestHeaderModifier`, `ResponseHeaderModifier`, `RequestRedirect`, `URLRewrite`, `RequestMirror`, `CORS`, and the `ExtensionRef` filter type itself | What an `ExtensionRef` points at: AuthenticationFilter, SnippetsFilter |
+| **Route fields** | `timeouts`, `retry` (standard, but NGF 2.9 ignores them: 1.4) | |
+| **Attachment mechanics** | The policy-attachment pattern: `targetRef`/`targetRefs`, inherited vs direct, per-ancestor status | Each policy's `spec` (what `rate`, `body.maxSize` or `timeout.read` mean, and which kinds it may target) |
+
+Two places mix the two sides:
+* **A filter on a rule.** `type: ExtensionRef` is standard, so any implementation parses the rule. The object it names is NGF's, so only NGF knows what to do with it. Another implementation must refuse the rule (with an error response for its requests), not skip the filter.
+* **A policy.** The way it attaches and reports status follows the Gateway API pattern, so `targetRef` and `ancestors` look familiar on every implementation. The policy kind and every field in its `spec` belong to NGF.
+
+The test of portability: delete every `gateway.nginx.org` policy and the routes still route, with NGINX defaults for everything those objects set. Move the routes to another implementation and they still route, with that implementation's defaults.
+
+<details>
+<summary>A teammate copies Copperline's HTTPRoutes and one RateLimitPolicy to a cluster running a different Gateway API implementation. What happens to each?</summary>
+
+The HTTPRoutes are standard, so they're accepted and route the same way (as long as the other implementation supports the filters and fields they use). The RateLimitPolicy doesn't even apply: its CRD (`ratelimitpolicies.gateway.nginx.org`) isn't installed there, so the API server rejects it with "no matches for kind". The rate limit has to be rewritten in that implementation's own extension. Any rule with an `ExtensionRef` to an NGF filter would be accepted but fail its requests, because the filter it names can't be resolved.
+</details>
+
+### 1.2 Policy Attachment
 Gateway API defines **how** an implementation attaches extra behavior, without defining the behavior itself:
 * A **policy** is its own object with a `targetRef` (one target) or `targetRefs` (several): a Gateway, an HTTPRoute, or a Service. The route doesn't mention the policy. The policy points at the route.
 * A **filter** is referenced **from** a route rule (`type: ExtensionRef`), the same way as the standard filters. It applies to that rule only.
 * **Inherited** policies (for example ClientSettingsPolicy) apply to everything under their target, and a policy on a more specific object wins: a route's policy overrides the Gateway's. **Direct** policies (RateLimitPolicy, ProxySettingsPolicy, UpstreamSettingsPolicy) apply to exactly what they target.
 * Status goes both ways: the policy reports `Accepted`/`Programmed` per **ancestor**, and NGF adds a condition to the target (`RateLimitPolicyAffected=True`), so the route's owner can see a policy has changed their route.
 
-### 1.2 NGF's Catalog Next to NIC's
+### 1.3 NGF's Catalog Next to NIC's
 
 | Need | NGF 2.9 (`gateway.nginx.org`) | Attaches to | NIC 5.8 |
 | :--- | :--- | :--- | :--- |
@@ -29,10 +51,10 @@ Gateway API defines **how** an implementation attaches extra behavior, without d
 | WAF | WAFPolicy (F5 WAF for NGINX, Plus) | Gateway or route | `Policy` `waf` |
 | Raw NGINX | **SnippetsFilter** (a rule), **SnippetsPolicy** (a Gateway): **off** until the control plane enables snippets | | Snippet annotations and fields: off until `enableSnippets` |
 
-### 1.3 The Standard Fields NGF Doesn't Support
+### 1.4 The Standard Fields NGF Doesn't Support
 HTTPRoute has standard `timeouts` (`request`, `backendRequest`) and `retry` (`attempts`, `codes`, `backoff`) fields. NGF 2.9 **accepts** a route that uses them, **ignores** those fields, and says so: `Accepted=True`, reason `UnsupportedField`. It's the most honest kind of gap: status tells you. But it's still a gap: the route is accepted and the timeout isn't applied.
 
-### 1.4 Same NGINX, Same Traps
+### 1.5 Same NGINX, Same Traps
 Sprint 8's lessons are about NGINX, so they apply to NGF unchanged:
 * `proxy_read_timeout` is **per try**, and NGINX retries timeouts on another pod by default (`proxy_next_upstream error timeout`): with three slow pods, a 5-second read timeout takes 15 seconds.
 * A pod that answers `500` isn't a failure unless `proxy_next_upstream` says `http_500`. With the default `max_fails=1 fail_timeout=10s`, a failed pod is benched for only 10 seconds.
@@ -191,7 +213,7 @@ nconf http.conf | grep -n ClientSettingsPolicy
 <details>
 <summary>Where does each policy land in <code>http.conf</code>, and why does <code>/fares</code> accept 6 MB when the Gateway says 3 MB?</summary>
 
-Each policy becomes a file in `includes/`. The Gateway's is included once, in the `server` block, and the route's is included in each `location` generated for the fares route. NGINX's `client_max_body_size` in a `location` overrides the one in its `server`, so the more specific policy wins. That's the "inherited policy" rule from 1.1, implemented with NGINX's own inheritance. NIC set the same directive from a ConfigMap key (globally) or per VirtualServer upstream.
+Each policy becomes a file in `includes/`. The Gateway's is included once, in the `server` block, and the route's is included in each `location` generated for the fares route. NGINX's `client_max_body_size` in a `location` overrides the one in its `server`, so the more specific policy wins. That's the "inherited policy" rule from 1.2, implemented with NGINX's own inheritance. NIC set the same directive from a ConfigMap key (globally) or per VirtualServer upstream.
 </details>
 
 ### Activity 3.2: The Fares Rate Limit (5 min)
