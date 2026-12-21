@@ -341,7 +341,7 @@ spec:
   rules:
   - matches:
     - path: {type: PathPrefix, value: /arrivals}
-    backendRefs:
+    backendRefs:                         # timeouts and retry removed
     - {name: arrivals, port: 80}
 ```
 and try NGF's own policy, a new file:
@@ -416,7 +416,7 @@ spec:
   rules:
   - matches:
     - path: {type: PathPrefix, value: /arrivals}
-    filters:
+    filters:                             # new: the snippet filter
     - type: ExtensionRef
       extensionRef: {group: gateway.nginx.org, kind: SnippetsFilter, name: arrivals-upstream}
     backendRefs:
