@@ -1,0 +1,25 @@
+# Sprint 10 Day 1: Prometheus (container s10-prom, 10.60.0.31, UI on http://127.0.0.1:8113)
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  # nginx-prometheus-exporter, which turns the edge's stub_status page into metrics
+  - job_name: nginx
+    static_configs:
+      - targets: ['10.60.0.33:9113']
+
+  # node_exporter, running inside the edge's network namespace (see lab.sh)
+  - job_name: node
+    static_configs:
+      - targets: ['10.60.0.10:9100']
+
+  # The VTS module's own Prometheus page on the edge's status port. DOWN until you build and load VTS.
+  - job_name: vts
+    metrics_path: /status/format/prometheus
+    static_configs:
+      - targets: ['10.60.0.10:8080']
+
+  # NGINX Plus (side quest): nginx-prometheus-exporter reading the Plus API. DOWN unless the side quest runs.
+  - job_name: plus
+    static_configs:
+      - targets: ['10.60.0.61:9113']

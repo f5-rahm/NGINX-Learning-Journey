@@ -36,7 +36,7 @@ Put them together, `ssl_certificate data:$value_from_keyval`, and a certificate 
 
 **BIG-IP lens**
 * Updating an SSL profile's cert/key on BIG-IP is a live config change with no restart. This brings NGINX to the same place.
-* At fleet scale, pushing certificates to many instances is a management-plane job (NGINX One / Instance Manager, Sprint 11), much like BIG-IQ.
+* At fleet scale, pushing certificates to many instances is a management-plane job (NGINX One / Instance Manager, Sprint 10 Day 1's extension), much like BIG-IQ.
 
 ### 1.3 Part B: ACME, In-Process
 ACME (RFC 8555) is the protocol behind Let's Encrypt and most automated public CAs:

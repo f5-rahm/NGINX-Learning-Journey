@@ -165,7 +165,7 @@ apib /http/limit_reqs/cluster
 <details>
 <summary>One answer</summary>
 
-Scrape every node and add them up: the sum of `rejected` across nodes, per interval, divided by the sum of `passed + delayed + rejected`. That's the same pattern as Sprint 4's cache counters. In Sprint 11, the Prometheus exporter does the scraping, and the dashboard sums across instances.
+Scrape every node and add them up: the sum of `rejected` across nodes, per interval, divided by the sum of `passed + delayed + rejected`. That's the same pattern as Sprint 4's cache counters. In Sprint 10 (Day 1), Prometheus does the scraping, and a dashboard query sums across instances.
 </details>
 
 ### A.5 One Limit, Two Nodes (8 min)

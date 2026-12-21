@@ -1318,7 +1318,7 @@
                 "D": "A server is marked down only after real client requests to it fail, and recovery is noticed only when `fail_timeout` expires and live traffic succeeds"
               },
               "answer": "D",
-              "explanation": "Passive checks learn from live traffic. Some client always pays for discovering a failure, and a recovered server waits out `fail_timeout`. Active checks (NGINX Plus `health_check`, Sprint 12) probe out-of-band instead."
+              "explanation": "Passive checks learn from live traffic. Some client always pays for discovering a failure, and a recovered server waits out `fail_timeout`. Active checks (NGINX Plus `health_check`, Sprint 10 Day 2's extension) probe out-of-band instead."
             },
             {
               "id": "s2d3q11",
@@ -9406,6 +9406,1320 @@
                   },
                   "answer": "D",
                   "explanation": "Activity 3.2 and 3.7; widen it with NginxProxy nginxPlus.allowedAddresses."
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "sprint": 10,
+      "title": "Run It in Production: Observe, Survive, Defend",
+      "days": [
+        {
+          "day": 1,
+          "title": "Observe: Logs, Traces and Metrics From the Edge",
+          "questions": [
+            {
+              "id": "s10d1q01",
+              "type": "scenario",
+              "category": "Timing",
+              "question": "A customer on a slow mobile link uploads a 400 KB photo. The access log shows `request_time` 3.9 s and `upstream_response_time` 0.001. Where did the time go?",
+              "options": {
+                "A": "The shop took 3.9 s, but NGINX measures only the first byte",
+                "B": "Reading the request body from the client: with request buffering on, NGINX reads the whole body before it connects upstream",
+                "C": "The upstream connect took 3.9 s and isn't included in upstream_response_time",
+                "D": "NGINX's log buffer delayed the line by 3.9 s"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.3 and Activity 3.2: proxy_request_buffering on (the default) reads the body first; the upstream clock starts after."
+            },
+            {
+              "id": "s10d1q02",
+              "type": "diagnose",
+              "category": "Retries",
+              "question": "Every request answers 200, but one log line per 10 seconds shows `\"upstream_status\": \"502, 200\"` and `\"upstream_connect_time\": \"-, 0.000\"`. What's happening?",
+              "options": {
+                "A": "One server in the upstream refuses connections; NGINX retries on the next one, and max_fails/fail_timeout skip it for 10 s after each failure",
+                "B": "The shop returns 502 to every tenth request",
+                "C": "NGINX's keepalive pool is too small",
+                "D": "The client retried the request"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.3: shop-4 is retired; a refused connect is retried (proxy_next_upstream error timeout), then the server is skipped for fail_timeout."
+            },
+            {
+              "id": "s10d1q03",
+              "type": "recall",
+              "category": "Timing",
+              "question": "In `\"upstream_connect_time\": \"-, 0.000\"`, what does the `-` mean?",
+              "options": {
+                "A": "The connect took less than a millisecond",
+                "B": "The value was too large to log",
+                "C": "That attempt never got a connection, so it has no connect time",
+                "D": "The request was served from cache"
+              },
+              "answer": "C",
+              "explanation": "Concept 1.3: '-' means the attempt never got that far."
+            },
+            {
+              "id": "s10d1q04",
+              "type": "scenario",
+              "category": "Timing",
+              "question": "On nginx 1.31, most log lines show `upstream_connect_time` 0.000 even across the network. Why?",
+              "options": {
+                "A": "Connect time is only logged on errors",
+                "B": "Upstream connections are kept alive by default since 1.29.7; a reused connection has no connect time",
+                "C": "The kernel caches TCP handshakes",
+                "D": "proxy_connect_timeout is 0 by default"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.3: a reused connection connects in 0; keepalive is the default since nginx 1.29.7."
+            },
+            {
+              "id": "s10d1q05",
+              "type": "config",
+              "category": "Logs",
+              "question": "A log format includes `\"ua\":\"$http_user_agent\"`. A client sends a User-Agent containing a double quote. What keeps the log line valid JSON?",
+              "options": {
+                "A": "Nothing: use $escaped_user_agent",
+                "B": "`log_format name escape=json ...`, which escapes quotes, backslashes and control characters inside values",
+                "C": "access_log ... json;",
+                "D": "NGINX rejects headers containing quotes"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.4: escape=json escapes values; you still write the JSON structure."
+            },
+            {
+              "id": "s10d1q06",
+              "type": "config",
+              "category": "Logs",
+              "question": "`access_log logs/access.json json buffer=32k flush=10s;` You send one request and look at the file at once. What do you see?",
+              "options": {
+                "A": "The line immediately",
+                "B": "Possibly nothing yet: the line waits in the worker's buffer until it fills or up to 10 s pass",
+                "C": "Nothing ever, until reload",
+                "D": "An error: buffer and flush can't be combined"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.4: 0 new lines at once, the line after the flush interval."
+            },
+            {
+              "id": "s10d1q07",
+              "type": "scenario",
+              "category": "Logs",
+              "question": "Prometheus scrapes `/stub_status` on port 8080 every 5 seconds, and the access log fills with scrape lines. What's the clean fix?",
+              "options": {
+                "A": "Scrape less often",
+                "B": "`access_log off;` in the :8080 server",
+                "C": "Delete lines with logrotate",
+                "D": "Move stub_status into the :8110 server"
+              },
+              "answer": "B",
+              "explanation": "Lab setup: the :8080 server has access_log off; access_log is inherited and can be turned off per level."
+            },
+            {
+              "id": "s10d1q08",
+              "type": "recall",
+              "category": "Metrics",
+              "question": "How many counters does `stub_status` report?",
+              "options": {
+                "A": "Three",
+                "B": "Seven: active, accepts, handled, requests, reading, writing, waiting",
+                "C": "Per upstream server counts",
+                "D": "Per location status codes"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.2 and Activity 3.1: the seven numbers."
+            },
+            {
+              "id": "s10d1q09",
+              "type": "scenario",
+              "category": "Metrics",
+              "question": "You want 5xx counts per upstream server with open source NGINX. Which gives you that without parsing logs?",
+              "options": {
+                "A": "nginx-prometheus-exporter reading stub_status",
+                "B": "A third-party module such as VTS, compiled for your nginx version",
+                "C": "`stub_status extended;`",
+                "D": "Turning on `server_tokens`"
+              },
+              "answer": "B",
+              "explanation": "Concepts 1.2 and 1.6: the exporter adds nothing stub_status lacks; VTS counts per upstream server."
+            },
+            {
+              "id": "s10d1q10",
+              "type": "diagnose",
+              "category": "Modules",
+              "question": "After upgrading nginx from 1.31.11 to 1.31.12, `nginx -t` fails: `module ... is not binary compatible`. What's needed?",
+              "options": {
+                "A": "Add --with-compat to nginx.conf",
+                "B": "Rebuild the dynamic module against the new nginx version",
+                "C": "Move load_module to the http block",
+                "D": "Downgrade the exporter"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.6: a dynamic module matches one exact nginx version; each upgrade means rebuilding it."
+            },
+            {
+              "id": "s10d1q11",
+              "type": "scenario",
+              "category": "Tracing",
+              "question": "A mobile app sends `traceparent` with its own trace ID. With `otel_trace_context propagate;`, what does the shop receive?",
+              "options": {
+                "A": "A new trace ID",
+                "B": "The same trace ID with NGINX's span ID as the new parent",
+                "C": "No traceparent at all",
+                "D": "The same header, untouched"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.5: same trace ID, a different span ID."
+            },
+            {
+              "id": "s10d1q12",
+              "type": "recall",
+              "category": "Tracing",
+              "question": "How many spans does ngx_otel_module record for a request that NGINX retried on a second upstream server?",
+              "options": {
+                "A": "One per upstream attempt",
+                "B": "One, named after the location; retries happen inside it",
+                "C": "Two: client and upstream",
+                "D": "None: retries disable tracing"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.5: one span per request, no child spans for attempts."
+            },
+            {
+              "id": "s10d1q13",
+              "type": "config",
+              "category": "Sampling",
+              "question": "`split_clients $otel_trace_id $sampled { 10% on; * off; }` and `otel_trace $sampled;`. An app sends `traceparent ...-01` (sampled). What happens to its flag?",
+              "options": {
+                "A": "It's always kept",
+                "B": "It's overruled: about 90% of the time NGINX sends -00, breaking the app's trace",
+                "C": "NGINX drops the header",
+                "D": "The request is rejected"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.5: the incoming -01 was overruled to -00; respecting the parent needs a map on $otel_parent_sampled."
+            },
+            {
+              "id": "s10d1q14",
+              "type": "config",
+              "category": "Sampling",
+              "question": "Which variable lets NGINX honor the caller's sampling decision?",
+              "options": {
+                "A": "$otel_trace_id",
+                "B": "$otel_parent_sampled",
+                "C": "$request_id",
+                "D": "$sampled"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.5 and Activity 3.5: map $otel_parent_id to use $otel_parent_sampled when a parent exists."
+            },
+            {
+              "id": "s10d1q15",
+              "type": "scenario",
+              "category": "Tracing",
+              "question": "Jaeger is down for 5 minutes. What happens to customer requests?",
+              "options": {
+                "A": "They wait for the export to time out",
+                "B": "They're served normally; spans are dropped with an error-log line",
+                "C": "NGINX returns 503",
+                "D": "NGINX buffers spans to disk"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.5: export is batched and asynchronous; requests never wait."
+            },
+            {
+              "id": "s10d1q16",
+              "type": "scenario",
+              "category": "Cache",
+              "question": "With `proxy_cache_use_stale updating` and `proxy_cache_background_update on`, the first request after an entry expires shows `X-Cache: STALE` and returns instantly. What did it start?",
+              "options": {
+                "A": "Nothing",
+                "B": "A background refresh of the entry; requests during it get UPDATING",
+                "C": "A cache purge",
+                "D": "A new TCP connection for the client"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.7: STALE triggers the background update; UPDATING while it runs."
+            },
+            {
+              "id": "s10d1q17",
+              "type": "diagnose",
+              "category": "Host metrics",
+              "question": "node_exporter in its own container reports almost no TCP sockets while the edge is busy. Why?",
+              "options": {
+                "A": "node_exporter doesn't support TCP",
+                "B": "Network counters belong to a network namespace; it must share the edge's (`--network container:...`)",
+                "C": "The edge uses UDP",
+                "D": "Prometheus drops TCP metrics"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.6: run node_exporter in the edge's network namespace."
+            },
+            {
+              "id": "s10d1q18",
+              "type": "config",
+              "category": "Metrics",
+              "question": "`log_format` can include `$upstream_response_time`. Why do many teams still run Prometheus with an exporter or module?",
+              "options": {
+                "A": "Logs can't contain timings",
+                "B": "Logs give each request; counters give cheap aggregates over time and alerting without parsing every line",
+                "C": "Prometheus reads logs directly",
+                "D": "Access logs can't be shipped"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.1: three signals, three questions."
+            },
+            {
+              "id": "s10d1q19",
+              "type": "config",
+              "category": "Shipping",
+              "question": "`access_log syslog:server=10.0.0.5:514 json;` sends lines how?",
+              "options": {
+                "A": "TCP with retries to a pool",
+                "B": "One UDP syslog message per line to one destination, no retry",
+                "C": "HTTP POST batches",
+                "D": "Kafka"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.4: syslog over UDP or a Unix socket, one destination, no retry."
+            },
+            {
+              "id": "s10d1q20",
+              "type": "scenario",
+              "category": "NIC/NGF",
+              "question": "In NGINX Gateway Fabric, where do the NGINX data plane metrics come from?",
+              "options": {
+                "A": "stub_status in every pod scraped directly",
+                "B": "The control plane's :9113 only",
+                "C": "The NGINX Agent in each data plane pod (with a ServiceMonitor per Gateway available)",
+                "D": "They aren't available"
+              },
+              "answer": "C",
+              "explanation": "Concept 1.8: the control plane serves nginx_gateway_fabric_* on 9113; data plane metrics come through the Agent."
+            }
+          ],
+          "extra_pools": [
+            {
+              "pool": "enterprise",
+              "title": "Enterprise (Optional): NGINX Plus Monitoring and NGINX One",
+              "track": "enterprise",
+              "optional": true,
+              "questions": [
+                {
+                  "id": "s10d1e01",
+                  "type": "scenario",
+                  "category": "Plus API",
+                  "question": "What does `response_time_hist` in the NGINX Plus API (R37 and later) add over averages?",
+                  "options": {
+                    "A": "Per-peer response time buckets, so you can see the distribution and percentiles",
+                    "B": "Only the slowest request",
+                    "C": "Per-location error pages",
+                    "D": "Cache hit times"
+                  },
+                  "answer": "A",
+                  "explanation": "Part A: the histogram per upstream peer."
+                },
+                {
+                  "id": "s10d1e02",
+                  "type": "diagnose",
+                  "category": "Exporter",
+                  "question": "Prometheus scrapes nginx-prometheus-exporter in `--nginx.plus` mode, but no histogram series appear. Why?",
+                  "options": {
+                    "A": "The exporter doesn't export response_time_hist; read it from the API or the Plus native Prometheus endpoint",
+                    "B": "Histograms need R38",
+                    "C": "The dashboard is disabled",
+                    "D": "stub_status is off"
+                  },
+                  "answer": "A",
+                  "explanation": "Part A: the exporter has nginxplus_* but no hist series."
+                },
+                {
+                  "id": "s10d1e03",
+                  "type": "config",
+                  "category": "Plus",
+                  "question": "Plus is started with `-p /lab/` and fails with \"License file is required\". The license is at /etc/nginx/license.jwt. Fix?",
+                  "options": {
+                    "A": "Move the license into /lab",
+                    "B": "`mgmt { license_token /etc/nginx/license.jwt; }`",
+                    "C": "Set NGINX_LICENSE env",
+                    "D": "Remove -p"
+                  },
+                  "answer": "B",
+                  "explanation": "Setup: relative paths start at the prefix; name the license explicitly."
+                },
+                {
+                  "id": "s10d1e04",
+                  "type": "recall",
+                  "category": "Plus",
+                  "question": "Which directive makes a server or location show up as its own zone in the Plus API and dashboard?",
+                  "options": {
+                    "A": "status_zone",
+                    "B": "zone",
+                    "C": "api",
+                    "D": "stub_status"
+                  },
+                  "answer": "A",
+                  "explanation": "Part A: status_zone kestrel-edge, browse, catalog."
+                },
+                {
+                  "id": "s10d1e05",
+                  "type": "scenario",
+                  "category": "Error log",
+                  "question": "Why does a JSON error log (`error_log file level json;`, R37) matter for observability?",
+                  "options": {
+                    "A": "Error lines can be parsed by log pipelines without regexes",
+                    "B": "It disables the text log",
+                    "C": "It makes errors appear in the API",
+                    "D": "It's needed for tracing"
+                  },
+                  "answer": "A",
+                  "explanation": "Part A concepts: structured error logs."
+                },
+                {
+                  "id": "s10d1e06",
+                  "type": "scenario",
+                  "category": "NGINX One",
+                  "question": "Which instances can NGINX One Console manage?",
+                  "options": {
+                    "A": "Only NGINX Plus",
+                    "B": "Both NGINX open source and Plus instances, via NGINX Agent, with an F5 tenant",
+                    "C": "Only NIC",
+                    "D": "Only instances in AWS"
+                  },
+                  "answer": "B",
+                  "explanation": "Part B: open source and Plus, via the Agent; needs an F5 tenant."
+                },
+                {
+                  "id": "s10d1e07",
+                  "type": "config",
+                  "category": "NGINX One",
+                  "question": "How should the lab pass the data plane key to the Agent?",
+                  "options": {
+                    "A": "As an environment variable value in the compose file",
+                    "B": "In a 600-mode file, by path (NGINX_AGENT_COMMAND_AUTH_TOKENPATH), never in git",
+                    "C": "In nginx.conf",
+                    "D": "In the image"
+                  },
+                  "answer": "B",
+                  "explanation": "Part B: key storage."
+                },
+                {
+                  "id": "s10d1e08",
+                  "type": "scenario",
+                  "category": "Plus API",
+                  "question": "Why keep the Plus API listener on loopback or a management network?",
+                  "options": {
+                    "A": "It's faster there",
+                    "B": "With write=on it can change upstreams; even read-only it reveals topology",
+                    "C": "It needs IPv6",
+                    "D": "The dashboard requires it"
+                  },
+                  "answer": "B",
+                  "explanation": "Key storage and API exposure concepts."
+                },
+                {
+                  "id": "s10d1e09",
+                  "type": "scenario",
+                  "category": "Cache",
+                  "question": "Where does Plus show STALE and UPDATING counts per cache zone without a third-party module?",
+                  "options": {
+                    "A": "/api/N/http/caches",
+                    "B": "stub_status",
+                    "C": "error log",
+                    "D": "The access log only"
+                  },
+                  "answer": "A",
+                  "explanation": "Part A: cache counters in the API."
+                },
+                {
+                  "id": "s10d1e10",
+                  "type": "recall",
+                  "category": "Plus",
+                  "question": "Which API version do NGINX Plus R37.1 and later serve, alongside older ones?",
+                  "options": {
+                    "A": "8",
+                    "B": "9",
+                    "C": "10",
+                    "D": "11"
+                  },
+                  "answer": "C",
+                  "explanation": "Part A: /api/10 available, versions 1..10."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "day": 2,
+          "title": "Survive: Failover, Connection Reuse and Failing Gracefully",
+          "questions": [
+            {
+              "id": "s10d2q01",
+              "type": "scenario",
+              "category": "HA",
+              "question": "What does open source NGINX offer for config sync, device trust and connection mirroring between two nodes?",
+              "options": {
+                "A": "All three, via zone_sync",
+                "B": "None of them; each node is standalone, and you assemble HA from keepalived and your own tooling",
+                "C": "Config sync only",
+                "D": "Mirroring only"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.1."
+            },
+            {
+              "id": "s10d2q02",
+              "type": "scenario",
+              "category": "VRRP",
+              "question": "Priority 100 BACKUP, advert_int 1. The MASTER loses power. About how long before the BACKUP takes over?",
+              "options": {
+                "A": "Immediately",
+                "B": "About 3.6 s: 3 × advert_int plus (256 − 100)/256 s skew",
+                "C": "60 s",
+                "D": "Only after an operator acts"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.2 and Activity 3.2: ~3 s gap measured."
+            },
+            {
+              "id": "s10d2q03",
+              "type": "config",
+              "category": "track_script",
+              "question": "NGINX on lb1 was stopped, keepalived still runs, and the virtual IP stays on lb1. Clients get connection refused. What's missing?",
+              "options": {
+                "A": "nopreempt",
+                "B": "A vrrp_script + track_script checking NGINX, so lb1 goes to FAULT",
+                "C": "A higher priority on lb2",
+                "D": "unicast_peer"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.3."
+            },
+            {
+              "id": "s10d2q04",
+              "type": "scenario",
+              "category": "Preempt",
+              "question": "lb1 (priority 150) returns after a failover while customers download from lb2. With default settings, what happens?",
+              "options": {
+                "A": "Nothing",
+                "B": "lb1 takes the address back, cutting connections on lb2 a second time",
+                "C": "Both hold the address",
+                "D": "lb2's downloads move to lb1"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.4: preemption is on by default."
+            },
+            {
+              "id": "s10d2q05",
+              "type": "config",
+              "category": "Preempt",
+              "question": "What does `nopreempt` need to work?",
+              "options": {
+                "A": "state MASTER on the preferred node",
+                "B": "state BACKUP on both nodes",
+                "C": "A track_script",
+                "D": "Multicast"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.2."
+            },
+            {
+              "id": "s10d2q06",
+              "type": "scenario",
+              "category": "Failover",
+              "question": "A 15-second download is in flight when the MASTER fails. What happens to it?",
+              "options": {
+                "A": "It continues on the new MASTER",
+                "B": "It's cut; the client must retry: NGINX has no connection mirroring",
+                "C": "It pauses and resumes",
+                "D": "keepalived replays it"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.4: curl exit 18, partial file."
+            },
+            {
+              "id": "s10d2q07",
+              "type": "scenario",
+              "category": "Cloud",
+              "question": "Why doesn't keepalived's VRRP move a virtual IP in AWS or Azure?",
+              "options": {
+                "A": "Gratuitous ARP doesn't change the cloud's routing; use an API call (EIP/secondary IP) or active/active behind a cloud load balancer",
+                "B": "keepalived isn't packaged for Linux in the cloud",
+                "C": "VRRP needs IPv6",
+                "D": "Cloud kernels block keepalived"
+              },
+              "answer": "A",
+              "explanation": "Concept 1.4."
+            },
+            {
+              "id": "s10d2q08",
+              "type": "recall",
+              "category": "Split brain",
+              "question": "Both nodes are alive, the VRRP adverts between them are blocked, and both become MASTER holding the virtual IP. What is this called?",
+              "options": {
+                "A": "Split brain",
+                "B": "Preemption",
+                "C": "FAULT state",
+                "D": "Gratuitous ARP"
+              },
+              "answer": "A",
+              "explanation": "Concept 1.2: split brain."
+            },
+            {
+              "id": "s10d2q09",
+              "type": "recall",
+              "category": "Keepalive",
+              "question": "Since which nginx version are upstream connections kept alive by default?",
+              "options": {
+                "A": "1.25.1",
+                "B": "1.27.0",
+                "C": "1.29.7",
+                "D": "They never are"
+              },
+              "answer": "C",
+              "explanation": "Concept 1.6."
+            },
+            {
+              "id": "s10d2q10",
+              "type": "config",
+              "category": "Keepalive",
+              "question": "Which line turns upstream connection reuse off on nginx 1.31?",
+              "options": {
+                "A": "`proxy_http_version 1.0;` only",
+                "B": "`keepalive 0;` in the upstream",
+                "C": "`keepalive_timeout 0;` in http",
+                "D": "`proxy_buffering off;`"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.5."
+            },
+            {
+              "id": "s10d2q11",
+              "type": "scenario",
+              "category": "TIME_WAIT",
+              "question": "With reuse off, 1,000 requests leave about 1,000 sockets in TIME_WAIT on the edge node. Why on the edge?",
+              "options": {
+                "A": "The side that closes the connection holds TIME_WAIT, and NGINX closes each upstream connection",
+                "B": "TIME_WAIT is always on the server side",
+                "C": "The shop never closes",
+                "D": "Docker creates them"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.5."
+            },
+            {
+              "id": "s10d2q12",
+              "type": "diagnose",
+              "category": "Idle race",
+              "question": "A backend closes idle connections after 2 s. POSTs after a pause sometimes get 502 with `upstream prematurely closed connection`. Fix?",
+              "options": {
+                "A": "proxy_next_upstream non_idempotent",
+                "B": "Set the upstream's keepalive_timeout below 2 s",
+                "C": "Raise proxy_read_timeout",
+                "D": "keepalive_requests 1"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.6 and Activity 3.6."
+            },
+            {
+              "id": "s10d2q13",
+              "type": "scenario",
+              "category": "Idle race",
+              "question": "Why is `proxy_next_upstream ... non_idempotent` the wrong fix for that race?",
+              "options": {
+                "A": "It's not a valid value",
+                "B": "It retries POSTs, which can duplicate an order when the application did receive it",
+                "C": "It disables keepalive",
+                "D": "It only works with Plus"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.6."
+            },
+            {
+              "id": "s10d2q14",
+              "type": "diagnose",
+              "category": "Idle race",
+              "question": "A GET fails with `no live upstreams` and `$upstream_addr` shows the upstream group's name. The shop is healthy. Explain.",
+              "options": {
+                "A": "Every server was marked unavailable by failed attempts (max_fails 1) on stale keepalive connections",
+                "B": "DNS failed",
+                "C": "The upstream block is empty",
+                "D": "A reload was in progress"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.6."
+            },
+            {
+              "id": "s10d2q15",
+              "type": "config",
+              "category": "Timeouts",
+              "question": "Default `proxy_connect_timeout`, and what does the client see when a server silently drops packets?",
+              "options": {
+                "A": "5 s; 504",
+                "B": "60 s; usually the client gives up first and NGINX logs 499",
+                "C": "1 s; 502",
+                "D": "No timeout; it hangs forever"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.7 and Activity 3.7."
+            },
+            {
+              "id": "s10d2q16",
+              "type": "config",
+              "category": "Timeouts",
+              "question": "With `proxy_connect_timeout 2s;` and one black-holed server among three, what does the log show for an unlucky request?",
+              "options": {
+                "A": "us=\"504, 200\" with urt about \"2.001, 0.001\"",
+                "B": "us=\"499\"",
+                "C": "us=\"502\"",
+                "D": "Nothing: it fails"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.7."
+            },
+            {
+              "id": "s10d2q17",
+              "type": "config",
+              "category": "Error pages",
+              "question": "`error_page 500 502 503 504 /sorry.json;` and the location does `return 503 ...`. Status received?",
+              "options": {
+                "A": "503",
+                "B": "500 (the original), unless you write `=503`",
+                "C": "200",
+                "D": "302"
+              },
+              "answer": "B",
+              "explanation": "Activity 3.7."
+            },
+            {
+              "id": "s10d2q18",
+              "type": "diagnose",
+              "category": "Headers",
+              "question": "The error page location has its own `add_header Retry-After 30 always;`, and the server-level `X-Edge` header disappears there. Fix?",
+              "options": {
+                "A": "Use `always` on X-Edge",
+                "B": "Repeat X-Edge in the location, or add `add_header_inherit merge;` (1.29.3+)",
+                "C": "Move X-Edge to http",
+                "D": "Use more_set_headers"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.7 and Activity 3.7."
+            },
+            {
+              "id": "s10d2q19",
+              "type": "recall",
+              "category": "Error pages",
+              "question": "Which directive lets error_page replace an upstream's 500 response?",
+              "options": {
+                "A": "proxy_intercept_errors on",
+                "B": "recursive_error_pages on",
+                "C": "proxy_pass_error off",
+                "D": "error_page upstream"
+              },
+              "answer": "A",
+              "explanation": "Concept 1.7."
+            },
+            {
+              "id": "s10d2q20",
+              "type": "scenario",
+              "category": "NIC/NGF",
+              "question": "How is the HA pair done for NIC or NGF in Kubernetes?",
+              "options": {
+                "A": "keepalived in each pod",
+                "B": "Replicas behind a LoadBalancer/NodePort Service, with probes, PDB and preStop for drains",
+                "C": "zone_sync only",
+                "D": "They don't support HA"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.9."
+            }
+          ],
+          "extra_pools": [
+            {
+              "pool": "enterprise",
+              "title": "Enterprise (Optional): Active Health Checks and a Pair That Shares State",
+              "track": "enterprise",
+              "optional": true,
+              "questions": [
+                {
+                  "id": "s10d2e01",
+                  "type": "scenario",
+                  "category": "Health checks",
+                  "question": "A shop copy's /healthz answers HTTP 200 with body `DEGRADED`. Which Plus feature marks it unhealthy?",
+                  "options": {
+                    "A": "health_check with a match block requiring body ~ \"^OK\"",
+                    "B": "max_fails",
+                    "C": "slow_start",
+                    "D": "sticky"
+                  },
+                  "answer": "A",
+                  "explanation": "Activity 3.1."
+                },
+                {
+                  "id": "s10d2e02",
+                  "type": "recall",
+                  "category": "Health checks",
+                  "question": "Which health_check parameter keeps a newly added server out of rotation until it passes a first check?",
+                  "options": {
+                    "A": "mandatory",
+                    "B": "persistent",
+                    "C": "passes=",
+                    "D": "interval="
+                  },
+                  "answer": "A",
+                  "explanation": "Concept 1.1."
+                },
+                {
+                  "id": "s10d2e03",
+                  "type": "scenario",
+                  "category": "zone_sync",
+                  "question": "After a failover, carts went to random copies. What makes the second node know the sessions?",
+                  "options": {
+                    "A": "`sticky learn ... zone=...:1m sync;` plus a stream server with zone_sync and zone_sync_server peers",
+                    "B": "nginx-sync.sh",
+                    "C": "A shared disk",
+                    "D": "keepalived notify"
+                  },
+                  "answer": "A",
+                  "explanation": "Activity 3.2."
+                },
+                {
+                  "id": "s10d2e04",
+                  "type": "diagnose",
+                  "category": "Reload",
+                  "question": "`nginx -t` passes, but after reload the old behavior stays and the error log shows `the \"sync\" flag of shared memory zone ... had previously a different state`. What happened?",
+                  "options": {
+                    "A": "The reload was refused; the old configuration keeps running",
+                    "B": "nginx crashed",
+                    "C": "The license expired",
+                    "D": "zone_sync is disabled"
+                  },
+                  "answer": "A",
+                  "explanation": "Activity 3.2."
+                },
+                {
+                  "id": "s10d2e05",
+                  "type": "scenario",
+                  "category": "Drain",
+                  "question": "You drain a server through node lb2's API. What does lb1 do with that server?",
+                  "options": {
+                    "A": "Nothing changed: API upstream changes aren't synced by zone_sync",
+                    "B": "It drains too",
+                    "C": "It removes it",
+                    "D": "It marks it down"
+                  },
+                  "answer": "A",
+                  "explanation": "Activity 3.3."
+                },
+                {
+                  "id": "s10d2e06",
+                  "type": "recall",
+                  "category": "zone_sync",
+                  "question": "Which of these does zone_sync replicate?",
+                  "options": {
+                    "A": "Sticky learn sessions in a sync zone",
+                    "B": "Open TCP connections",
+                    "C": "Health check results",
+                    "D": "API drain states"
+                  },
+                  "answer": "A",
+                  "explanation": "Concept 1.2."
+                },
+                {
+                  "id": "s10d2e07",
+                  "type": "scenario",
+                  "category": "Health checks",
+                  "question": "Each node runs its own probes. What does that mean for two Plus nodes?",
+                  "options": {
+                    "A": "Both probe every server independently; results aren't shared",
+                    "B": "Only the MASTER probes",
+                    "C": "The BACKUP copies results",
+                    "D": "Probes are disabled on BACKUP"
+                  },
+                  "answer": "A",
+                  "explanation": "Concept 1.2."
+                },
+                {
+                  "id": "s10d2e08",
+                  "type": "config",
+                  "category": "Slow start",
+                  "question": "Which server parameter eases a recovered server back in gradually?",
+                  "options": {
+                    "A": "slow_start=30s",
+                    "B": "weight=0",
+                    "C": "backup",
+                    "D": "max_conns"
+                  },
+                  "answer": "A",
+                  "explanation": "Concept 1.3."
+                },
+                {
+                  "id": "s10d2e09",
+                  "type": "scenario",
+                  "category": "Drain",
+                  "question": "What does API `drain` do for customers with sticky sessions on that server?",
+                  "options": {
+                    "A": "Existing sessions keep going there; new ones go elsewhere",
+                    "B": "All are cut immediately",
+                    "C": "All move at once",
+                    "D": "It refuses new and old"
+                  },
+                  "answer": "A",
+                  "explanation": "Activity 3.3."
+                },
+                {
+                  "id": "s10d2e10",
+                  "type": "recall",
+                  "category": "Packages",
+                  "question": "Which Plus package pushes configuration from a primary node to its peers?",
+                  "options": {
+                    "A": "nginx-sync (nginx-sync.sh)",
+                    "B": "nginx-ha-keepalived",
+                    "C": "nginx-agent",
+                    "D": "njs"
+                  },
+                  "answer": "A",
+                  "explanation": "Concept 1.2."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "day": 3,
+          "title": "Defend: A WAF in Front of the Shop",
+          "questions": [
+            {
+              "id": "s10d3q01",
+              "type": "recall",
+              "category": "Pieces",
+              "question": "In ModSecurity + CRS, which piece contains the attack-detection rules?",
+              "options": {
+                "A": "libmodsecurity",
+                "B": "The ModSecurity-nginx connector",
+                "C": "The OWASP Core Rule Set",
+                "D": "nginx itself"
+              },
+              "answer": "C",
+              "explanation": "Concept 1.1."
+            },
+            {
+              "id": "s10d3q02",
+              "type": "config",
+              "category": "Scoring",
+              "question": "crs-setup.conf sets `tx.inbound_anomaly_score_threshold=5`. A request matches one critical SQL injection rule (score 5). What happens with SecRuleEngine On?",
+              "options": {
+                "A": "Logs only",
+                "B": "Rule 949110 blocks: the inbound threshold is 5",
+                "C": "Waits for a second match",
+                "D": "Blocks only at paranoia 2"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.2."
+            },
+            {
+              "id": "s10d3q03",
+              "type": "scenario",
+              "category": "Rollout",
+              "question": "Why start a new WAF in DetectionOnly?",
+              "options": {
+                "A": "It's faster",
+                "B": "To see on real traffic what it would block and fix false positives before blocking",
+                "C": "CRS requires it for a week",
+                "D": "Audit logging only works there"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.3 and Activity 3.1."
+            },
+            {
+              "id": "s10d3q04",
+              "type": "diagnose",
+              "category": "Ordering",
+              "question": "An attack URI with `..%2f..%2f` gets 400 but isn't in the audit log. Why?",
+              "options": {
+                "A": "NGINX refused it during URI normalization before ModSecurity ran",
+                "B": "The audit log is full",
+                "C": "ModSecurity skips 400s",
+                "D": "CRS whitelists traversal"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.1."
+            },
+            {
+              "id": "s10d3q05",
+              "type": "config",
+              "category": "Correlation",
+              "question": "How do you match an access log line to its audit log entry?",
+              "options": {
+                "A": "`modsecurity_transaction_id \"$request_id\";` and log $request_id",
+                "B": "By timestamp only",
+                "C": "By client IP",
+                "D": "They can't be matched"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.2."
+            },
+            {
+              "id": "s10d3q06",
+              "type": "scenario",
+              "category": "False positives",
+              "question": "Support questions containing `C:\\Program Files` trip rule 930120. The narrowest fix?",
+              "options": {
+                "A": "SecRuleRemoveById 930120",
+                "B": "On /support only, `ctl:ruleRemoveTargetById=930120;ARGS:question`",
+                "C": "Paranoia level 0",
+                "D": "modsecurity off on /support"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.4 and Activity 3.3."
+            },
+            {
+              "id": "s10d3q07",
+              "type": "config",
+              "category": "Placement",
+              "question": "Where must a rule that uses `ctl:ruleRemoveById` go?",
+              "options": {
+                "A": "Before the CRS rules are included",
+                "B": "After the CRS rules",
+                "C": "In nginx.conf only",
+                "D": "Anywhere"
+              },
+              "answer": "A",
+              "explanation": "Concept 1.4."
+            },
+            {
+              "id": "s10d3q08",
+              "type": "config",
+              "category": "Placement",
+              "question": "Where does `SecRuleUpdateTargetById` go?",
+              "options": {
+                "A": "Before the CRS",
+                "B": "After the CRS (it changes loaded rules)",
+                "C": "In crs-setup.conf only",
+                "D": "In the audit log config"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.4."
+            },
+            {
+              "id": "s10d3q09",
+              "type": "diagnose",
+              "category": "Exclusions",
+              "question": "After the /support exclusion for ARGS:question, `question=;cat /etc/passwd` is still blocked. Why?",
+              "options": {
+                "A": "Only 930120 was removed for that field; 932160 (command execution) still catches it",
+                "B": "The exclusion didn't load",
+                "C": "All exclusions apply only to GET",
+                "D": "NGINX blocked it"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.3."
+            },
+            {
+              "id": "s10d3q10",
+              "type": "scenario",
+              "category": "Content type",
+              "question": "An analytics beacon posts `text/plain` and gets 403 from 920420. Why can't you scope the exclusion to one parameter?",
+              "options": {
+                "A": "The content type is a property of the whole request",
+                "B": "920420 has no ID",
+                "C": "text/plain has no parameters",
+                "D": "CRS forbids it"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.3."
+            },
+            {
+              "id": "s10d3q11",
+              "type": "scenario",
+              "category": "Paranoia",
+              "question": "At blocking paranoia level 2, product reviews with `' --` and `<b>` get 403. Why are reviews hit so hard?",
+              "options": {
+                "A": "Free text looks like SQL/HTML to stricter generic rules",
+                "B": "PL2 blocks all POSTs",
+                "C": "Reviews are JSON",
+                "D": "The threshold drops to 1"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.4."
+            },
+            {
+              "id": "s10d3q12",
+              "type": "config",
+              "category": "Paranoia",
+              "question": "Which setting runs and logs PL2 rules without letting them block?",
+              "options": {
+                "A": "tx.detection_paranoia_level=2 with tx.blocking_paranoia_level=1",
+                "B": "SecRuleEngine DetectionOnly",
+                "C": "tx.inbound_anomaly_score_threshold=0",
+                "D": "SecAuditEngine On"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.4."
+            },
+            {
+              "id": "s10d3q13",
+              "type": "diagnose",
+              "category": "Body limits",
+              "question": "A 140 KB form body gets 400 with rule 200002 `Failed to parse request body`. Cause?",
+              "options": {
+                "A": "It exceeds SecRequestBodyNoFilesLimit (128 KB) with LimitAction Reject",
+                "B": "client_max_body_size",
+                "C": "A JSON parse error",
+                "D": "Paranoia level"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.5."
+            },
+            {
+              "id": "s10d3q14",
+              "type": "scenario",
+              "category": "Bypass",
+              "question": "`SecRequestBodyLimitAction ProcessPartial` with the REQBODY_ERROR rule removed. What's the risk?",
+              "options": {
+                "A": "Attacks placed after the limit pass uninspected",
+                "B": "Bodies are dropped",
+                "C": "Memory use doubles",
+                "D": "None"
+              },
+              "answer": "A",
+              "explanation": "Concept 1.5 and Activity 3.5."
+            },
+            {
+              "id": "s10d3q15",
+              "type": "config",
+              "category": "Body limits",
+              "question": "A 2 MB body with default settings: who answers and with what?",
+              "options": {
+                "A": "NGINX, 413 (client_max_body_size 1m), before ModSecurity",
+                "B": "ModSecurity, 400",
+                "C": "ModSecurity, 403",
+                "D": "The shop, 200"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.5."
+            },
+            {
+              "id": "s10d3q16",
+              "type": "scenario",
+              "category": "Cost",
+              "question": "Static files ran ~50× faster with `modsecurity off` on that location. Why wouldn't application pages gain as much?",
+              "options": {
+                "A": "The WAF's per-request cost is a small share of a page that takes longer to produce",
+                "B": "Application pages bypass the WAF",
+                "C": "Static files skip TCP",
+                "D": "The cache serves pages"
+              },
+              "answer": "A",
+              "explanation": "Activity 3.6."
+            },
+            {
+              "id": "s10d3q17",
+              "type": "scenario",
+              "category": "OWASP",
+              "question": "Which OWASP Top 10 risk does a WAF help least with?",
+              "options": {
+                "A": "A03 Injection",
+                "B": "A01 Broken access control (another customer's order with a valid session)",
+                "C": "XSS",
+                "D": "Known exploits via virtual patches"
+              },
+              "answer": "B",
+              "explanation": "Concept 1.8."
+            },
+            {
+              "id": "s10d3q18",
+              "type": "recall",
+              "category": "Product",
+              "question": "What happened to F5's NGINX ModSecurity WAF module for Plus?",
+              "options": {
+                "A": "It reached end of life in March 2024; F5 WAF for NGINX replaced it",
+                "B": "It became open source NGINX",
+                "C": "It's bundled with R37",
+                "D": "It was renamed VTS"
+              },
+              "answer": "A",
+              "explanation": "Concept 1.1."
+            },
+            {
+              "id": "s10d3q19",
+              "type": "recall",
+              "category": "Memory",
+              "question": "Why does ModSecurity's memory grow with worker_processes?",
+              "options": {
+                "A": "Each worker loads its own copy of the rules",
+                "B": "The audit log is per worker",
+                "C": "CRS needs one worker per rule",
+                "D": "It doesn't"
+              },
+              "answer": "A",
+              "explanation": "Concept 1.6."
+            },
+            {
+              "id": "s10d3q20",
+              "type": "scenario",
+              "category": "NIC/NGF",
+              "question": "How does NIC apply a WAF policy to a VirtualServer?",
+              "options": {
+                "A": "A Policy resource with a waf section (F5 WAF for NGINX, Plus) referenced by the VirtualServer",
+                "B": "ModSecurity annotation",
+                "C": "A ConfigMap key modsecurity: on",
+                "D": "It can't"
+              },
+              "answer": "A",
+              "explanation": "Concept 1.9."
+            }
+          ],
+          "extra_pools": [
+            {
+              "pool": "enterprise",
+              "title": "Enterprise (Optional): F5 WAF for NGINX",
+              "track": "enterprise",
+              "optional": true,
+              "questions": [
+                {
+                  "id": "s10d3e01",
+                  "type": "scenario",
+                  "category": "Status",
+                  "question": "F5 WAF for NGINX blocks an attack, and the client gets HTTP 200 with a support ID page. What should monitoring use?",
+                  "options": {
+                    "A": "$app_protect_outcome / outcome_reason and the security log",
+                    "B": "Status codes only",
+                    "C": "The error log only",
+                    "D": "stub_status"
+                  },
+                  "answer": "A",
+                  "explanation": "Activity 3.1."
+                },
+                {
+                  "id": "s10d3e02",
+                  "type": "recall",
+                  "category": "v5",
+                  "question": "Which v5 container inspects the traffic?",
+                  "options": {
+                    "A": "waf-enforcer",
+                    "B": "waf-compiler",
+                    "C": "waf-config-mgr",
+                    "D": "nginx-agent"
+                  },
+                  "answer": "A",
+                  "explanation": "Concept 1.1."
+                },
+                {
+                  "id": "s10d3e03",
+                  "type": "scenario",
+                  "category": "Compiler",
+                  "question": "What's the benefit of compiling the policy to a bundle ahead of time?",
+                  "options": {
+                    "A": "Reloads are quick and the policy is a testable build artifact",
+                    "B": "It avoids signatures",
+                    "C": "It removes the enforcer",
+                    "D": "It's required for transparent mode"
+                  },
+                  "answer": "A",
+                  "explanation": "Concept 1.1."
+                },
+                {
+                  "id": "s10d3e04",
+                  "type": "config",
+                  "category": "DataGuard",
+                  "question": "Which policy section masks card numbers and US SSNs in responses?",
+                  "options": {
+                    "A": "data-guard with maskData, creditCardNumbers, usSocialSecurityNumbers",
+                    "B": "response-pages",
+                    "C": "signature-sets",
+                    "D": "bot-defense"
+                  },
+                  "answer": "A",
+                  "explanation": "Activity 3.2."
+                },
+                {
+                  "id": "s10d3e05",
+                  "type": "config",
+                  "category": "Modes",
+                  "question": "Which enforcementMode logs violations without blocking?",
+                  "options": {
+                    "A": "transparent",
+                    "B": "DetectionOnly",
+                    "C": "staging",
+                    "D": "alarm"
+                  },
+                  "answer": "A",
+                  "explanation": "Activity 3.3."
+                },
+                {
+                  "id": "s10d3e06",
+                  "type": "diagnose",
+                  "category": "Logs",
+                  "question": "The security log stays empty and the enforcer logs `Error opening local log: /lab/logs/... (No such file or directory)`. Why?",
+                  "options": {
+                    "A": "The enforcer writes the security log, and that path isn't mounted in its container",
+                    "B": "NGINX lacks permissions",
+                    "C": "The policy is transparent",
+                    "D": "The log profile is invalid"
+                  },
+                  "answer": "A",
+                  "explanation": "Lab finding: the enforcer writes the file."
+                },
+                {
+                  "id": "s10d3e07",
+                  "type": "scenario",
+                  "category": "Changes",
+                  "question": "You edited policy.json. What makes the change take effect?",
+                  "options": {
+                    "A": "Compile it to a bundle, then reload NGINX",
+                    "B": "Reload only",
+                    "C": "Restart the enforcer only",
+                    "D": "Nothing: it's live"
+                  },
+                  "answer": "A",
+                  "explanation": "Setup: plus compile then plus reload."
+                },
+                {
+                  "id": "s10d3e08",
+                  "type": "scenario",
+                  "category": "FPs",
+                  "question": "Day 3's false positives passed the base template without exclusions. Why?",
+                  "options": {
+                    "A": "The base template blocks only high-accuracy signatures",
+                    "B": "It ignores POST bodies",
+                    "C": "It's in transparent mode by default",
+                    "D": "It has no SQL signatures"
+                  },
+                  "answer": "A",
+                  "explanation": "Activity 3.1."
+                },
+                {
+                  "id": "s10d3e09",
+                  "type": "scenario",
+                  "category": "Memory",
+                  "question": "Why does NGINX itself stay small with F5 WAF v5?",
+                  "options": {
+                    "A": "The policy lives in the enforcer, shared by all workers",
+                    "B": "It disables workers",
+                    "C": "Signatures are on disk",
+                    "D": "It streams rules"
+                  },
+                  "answer": "A",
+                  "explanation": "Activity 3.4."
+                },
+                {
+                  "id": "s10d3e10",
+                  "type": "scenario",
+                  "category": "NGF",
+                  "question": "How does NGF attach F5 WAF policies?",
+                  "options": {
+                    "A": "A WAFPolicy resource targeting a Gateway or route, enabled in NginxProxy, Plus with the f5waf image",
+                    "B": "An annotation",
+                    "C": "A SnippetsFilter only",
+                    "D": "It doesn't"
+                  },
+                  "answer": "A",
+                  "explanation": "Day 3 concept 1.9."
                 }
               ]
             }

@@ -14,7 +14,7 @@
 | **3** | Thu Oct 8 | Failure handling, WebSockets & the sprint lab | Passive health checks, timeouts, 502 vs 504, `proxy_next_upstream` + idempotency, WebSocket upgrade | Kill a node mid-loop, force a 504, watch retries in the log, WebSocket handshake, build Lumina, `test_sprint02.sh` | [`day_03.md`](day_03.md) |
 | **4** | Fri Oct 9 | Enterprise: NGINX Plus upstreams | What a reload costs, the OSS control API, what OSS gained (`resolve`, `sticky`, `drain`, `least_time`), Plus API v10, `state` files, `slow_start`, R33+ licensing | OSS: reload with a WebSocket pinning an old worker. Plus: build a pool from empty via the API, scale out, drain, delete, survive a restart. | [`day_04.md`](day_04.md) |
 
-Active health probes (`health_check`, `match`) are deliberately **not** in Day 4. They are covered in Sprint 12 (High Availability).
+Active health probes (`health_check`, `match`) are deliberately **not** in Day 4. They are covered in Sprint 10 Day 2's Plus extension (high availability).
 
 ---
 
@@ -121,7 +121,7 @@ mkdir -p logs temp/{client,proxy,fastcgi,uwsgi,scgi}
   * `state` files.
   * `slow_start`.
   * Live per-peer metrics, `queue`.
-  * Active health checks (Sprint 12).
+  * Active health checks (Sprint 10 Day 2's extension).
 * **R33+ licensing:** `license.jwt` plus a successful first usage report to `product.connect.nginx.com`. With the default `enforce_initial_report on`, NGINX Plus refuses traffic until that report succeeds.
 
 **Lab**

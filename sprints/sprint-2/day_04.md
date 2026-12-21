@@ -43,7 +43,7 @@ Since 1.31.5, open source NGINX can be built with a control API (`--with-control
 | **`slow_start=`** | A recovered server's weight ramps from 0 to nominal, so a cold JVM/Node instance isn't stampeded. OSS rejects it as `invalid parameter`. |
 | **Live metrics** (API and dashboard) | Per-peer `state`, `active`, `requests`, `responses`, `fails`, `downtime`, `response_time` |
 | `queue`, `ntlm` | Hold requests when every server is at `max_conns`; NTLM connection affinity |
-| **Active health checks** (`health_check`, `match`) | Probe before users hit a failure. **Sprint 12.** |
+| **Active health checks** (`health_check`, `match`) | Probe before users hit a failure. **Sprint 10 Day 2 (extension).** |
 
 ### 1.5 How the Plus API Models a Pool
 * **An upstream is a resource, and each server in it is a sub-resource with a numeric id.** You add a server, change its parameters, or delete it, and the change lands in the upstream's shared memory zone. Every worker sees it at once. No new workers start.
@@ -288,6 +288,6 @@ docker rm -f lumina-plus
   * The write API for upstream membership and parameters, applied in shared memory with no reload.
   * `state` persistence and `slow_start`.
   * Live per-peer metrics, `queue`.
-  * Active health checks (Sprint 12).
+  * Active health checks (Sprint 10 Day 2's extension).
 * **Every API-managed upstream needs a `zone`.** Without one: `400 UpstreamStatic`.
 * **R33+ licensing is operational:** `license.jwt` plus a successful first usage report, or the instance won't serve traffic.

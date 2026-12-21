@@ -16,7 +16,7 @@ Do this once per lab box, then start with [Sprint 1, Day 1](sprints/sprint-1/day
 | :--- | :--- |
 | **Host** | One Ubuntu machine (a VM or cloud instance is fine) with 4 vCPU, 8 GB RAM and 20 GB of free disk. |
 | **Access** | Root (`sudo -i`). The labs signal NGINX processes, read container network namespaces and bind low-numbered ports. |
-| **Network** | Outbound internet for packages and container images. Reach the lab ports (8081–8108, 8443 TCP+UDP, 8090) from your browser if you want to use the quiz page from a workstation. |
+| **Network** | Outbound internet for packages and container images. Reach the lab ports (8081–8119, 8443 TCP+UDP, 8090) from your browser if you want to use the quiz page from a workstation. |
 | **NGINX** | Mainline from the nginx.org repository, not Ubuntu's package. It's current, and it includes the `nginx-debug` binary used in Sprint 1. Sprints 1–3 run it on the host. |
 | **Docker Engine** | Required from Sprint 3 (the HTTP/3 checks) and for every lab from Sprint 4 on, which run NGINX and their backends in containers. Also used by every NGINX Plus side quest. |
 | **Host tools** | `git`, `curl`, `openssl`, `python3` (standard library only, nothing to `pip install`), `jq`, `iproute2` (`ss`, `nstat`) and `procps` (`ps`, `sysctl`), and the trace tools `strace`, `sysstat`, `tcpdump`, `lsof`. Most Ubuntu installs already have `iproute2` and `procps`; minimal images don't. |
@@ -71,15 +71,16 @@ Then:
 ### 1.1 The Objective
 To evolve from treating NGINX as a "black-box configuration utility" to mastering it as a high-performance network execution engine, edge security gateway, and Kubernetes traffic fabric. 
 
-By the conclusion of this 14-week journey, the engineer will possess deep, low-level competency spanning:
+By the conclusion of this journey, the engineer will possess deep, low-level competency spanning:
 1. **Linux Kernel & Process Mechanics:** Non-blocking I/O (`epoll`/`kqueue`), zero-copy socket transfers (`sendfile`/`tcp_nopush`), least-privilege master/worker separation, and zero-downtime Unix signal operations (`SIGUSR2` binary hot-swapping).
 2. **Edge Traffic Engineering:** Deterministic location matching, Layer 7 reverse proxying, connection reuse (`keepalive`), dynamic upstreams, rate limiting, and dual-layer caching.
-3. **Enterprise Edge Security:** Hardened TLS 1.3, mTLS mutual authentication, JWT/OIDC validation, and F5 App Protect WAF policy enforcement (DataGuard, User-Defined Signatures).
-4. **Cloud-Native Traffic Control:** Kubernetes Ingress (F5 `VirtualServer` CRDs), the next-generation Kubernetes Gateway API (NGINX Gateway Fabric `HTTPRoute`/`GRPCRoute`), GenAI LLM inference routing extensions, and F5 BIG-IP CIS GatewayLink hybrid connectivity.
+3. **Enterprise Edge Security:** Hardened TLS 1.3, mTLS mutual authentication, JWT/OIDC validation, and WAF policy enforcement (ModSecurity with the OWASP Core Rule Set; F5 WAF for NGINX with DataGuard).
+4. **Cloud-Native Traffic Control:** Kubernetes Ingress (F5 `VirtualServer` CRDs), the next-generation Kubernetes Gateway API (NGINX Gateway Fabric `HTTPRoute`/`GRPCRoute`), and GenAI LLM inference routing extensions. BIG-IP integration (CIS, IngressLink, GatewayLink) is a separate companion write-up.
+5. **Production Operations:** Structured logs, OpenTelemetry traces and Prometheus metrics; keepalived VRRP pairs, connection reuse and failing fast; what each costs and what it can't do.
 
 ### 1.2 The Dual-Track Curriculum Model
 * **The OSS Baseline (Primary Track):** Built entirely on free, open-source software (NGINX OSS, Linux kernel tools, standard Docker, and local `kind` Kubernetes clusters). Every core sprint is 100% executable without commercial licenses.
-* **The Enterprise Side Quests (Opt-In Paid Track):** Mapped directly from official training decks (`NGINX Full Training.pptx`, 81 slides) and hands-on lab repositories (`NGINX-Ingress-Controller-Lab-main`, `NGINX-Gateway-Fabric-Lab-main`). These quests clearly demonstrate where enterprise capabilities (active health monitoring, on-the-fly upstream APIs, WAF inspection engines, GenAI inference extensions, and BIG-IP CIS integration) either replace complex OSS workarounds or unlock capabilities unavailable in pure OSS.
+* **The Enterprise Side Quests (Opt-In Paid Track):** Mapped directly from official training decks (`NGINX Full Training.pptx`, 81 slides) and hands-on lab repositories (`NGINX-Ingress-Controller-Lab-main`, `NGINX-Gateway-Fabric-Lab-main`). These quests clearly demonstrate where enterprise capabilities (active health monitoring, on-the-fly upstream APIs, WAF inspection engines, and GenAI inference extensions) either replace complex OSS workarounds or unlock capabilities unavailable in pure OSS.
   * **How NGINX Plus runs in the lab:** OSS stays on the host; NGINX Plus runs in a container with the license mounted from `~/plus/`. Every side quest follows [`docs/nginx-plus-lab.md`](docs/nginx-plus-lab.md).
 
 ---
@@ -134,24 +135,25 @@ Each sprint day is engineered as a focused, high-impact **45 to 60-minute hands-
 
 ---
 
-## 3. The 14-Week Master Sprint Roadmap
+## 3. The Master Sprint Roadmap
 
 ### Calendar Schedule Overview (FY27 Q1)
 * **Start Date:** Thursday, October 1
 * **End Date:** Thursday, December 31
 * **Holiday Blackouts:**
   * Thanksgiving: Thursday, Nov 26 & Friday, Nov 27 (Sprint 9's three sessions fit Nov 23–25).
-  * Christmas: Thursday, Dec 24 & Friday, Dec 25 (Sprint 13's three sessions fit Dec 21–23).
+  * Christmas: Thursday, Dec 24 & Friday, Dec 25 (Sprint 10's three sessions run Dec 29–31, after Sprint 9's side quest on Dec 28).
 
 ```
 OCTOBER                                NOVEMBER                               DECEMBER
-S01: Oct 1-2   (2d - Web Serving)     S06: Nov 2-6   (3d - Programmability)  S10: Nov 30-Dec 4 (3d - Advanced Ingress)
-S02: Oct 6-9   (4d - Reverse Proxy)   S07: Nov 9-13  (3d - Security/JWT)     S11: Dec 7-11     (3d - Observability)
-S03: Oct 12-16 (3d - TLS & HTTP/3)    S08: Nov 16-20 (3d - K8s Ingress CRDs) S12: Dec 14-18    (3d - High Availability)
-S04: Oct 19-23 (3d - Performance)     S09: Nov 23-25 (3d - Gateway API)      S13: Dec 21-23    (3d - Edge WAF)
-S05: Oct 26-30 (3d - Rate Limiting)   [Nov 26-27: Thanksgiving Break]        [Dec 24-25: Christmas Break]
-                                                                             S14: Dec 28-31    (3d - Capstone)
+S01: Oct 1-2   (2d - Web Serving)     S06: Nov 2-6   (3d - Programmability)  [Dec 24-25: Christmas Break]
+S02: Oct 6-9   (4d - Reverse Proxy)   S07: Nov 9-13  (3d - Security/JWT)     S09 side quest: Dec 28
+S03: Oct 12-16 (3d - TLS & HTTP/3)    S08: Nov 16-20 (3d - K8s Ingress CRDs) S10: Dec 29-31    (3d - Observe, Survive, Defend)
+S04: Oct 19-23 (3d - Performance)     S09: Nov 23-25 (3d - Gateway API)
+S05: Oct 26-30 (3d - Rate Limiting)   [Nov 26-27: Thanksgiving Break]
 ```
+
+The plan above is the original one for Sprints 1–9. The later sprints moved: Sprints 8 and 9 ran into December, the BIG-IP integration sprint (CIS, IngressLink, GatewayLink) became a separate companion write-up, the observability, HA and WAF sprints were folded into one final Sprint 10 of three standalone days, and the capstone was dropped.
 
 ---
 
@@ -160,7 +162,7 @@ S05: Oct 26-30 (3d - Rate Limiting)   [Nov 26-27: Thanksgiving Break]        [De
 | Sprint | Dates | Days | Core Focus & Architecture | Lab Challenge Target | Enterprise / F5 Side Quest |
 | :--- | :--- | :---: | :--- | :--- | :--- |
 | **01** | Oct 1–2 | 2 | **Web Serving & Core Engine:** Master/worker model, Unix signals (`HUP`, `QUIT`), `epoll` loop, 5-step location precedence, `root` vs `alias`, SPA `try_files`. | Northwind Static Web Tier (`test_sprint01.sh`) | **Zero-Downtime Hot-Upgrade:** Live binary swap via `SIGUSR2` & `nginx.pid.oldbin` (Deck: Slides 10–13). |
-| **02** | Oct 6–9 | 4 | **Reverse Proxy & Load Balancing:** Trailing slash URI rules, header forwarding (`X-Forwarded-*`), balancing algorithms, passive health checks (`max_fails`), WebSocket proxying. | Multi-tier Load Balancer with WebSocket Relay (`test_sprint02.sh`) | **NGINX Plus Upstream API:** Real-time pool add/drain/remove without reload, `state` persistence, `slow_start` (Deck: Slide 54). Active probes: Sprint 12. |
+| **02** | Oct 6–9 | 4 | **Reverse Proxy & Load Balancing:** Trailing slash URI rules, header forwarding (`X-Forwarded-*`), balancing algorithms, passive health checks (`max_fails`), WebSocket proxying. | Multi-tier Load Balancer with WebSocket Relay (`test_sprint02.sh`) | **NGINX Plus Upstream API:** Real-time pool add/drain/remove without reload, `state` persistence, `slow_start` (Deck: Slide 54). Active probes: Sprint 10 Day 2's extension. |
 | **03** | Oct 12–16 | 3 | **TLS Termination & Edge Hardening:** TLS 1.3 cipher suites, dual RSA/ECDSA certificates, SNI, session resumption, ALPN, HTTP/2 multiplexing, HTTP/3 (QUIC/UDP), strict security headers. | Lumina Zero-Trust Edge (`test_sprint03.sh`) | **Certificates Without Reloads or Humans:** NGINX Plus key-value certificates rotated via API, and ACME issuance with `nginx-module-acme` against a Pebble test CA. |
 | **04** | Oct 19–23 | 3 | **Performance, Caching & Kernel:** Dual-tier micro-caching (`proxy_cache`), cache locks, stale serving on error, Linux `sysctl` socket tuning (`somaxconn`, `tcp_tw_reuse`). | High-Throughput Cached API Gateway | **NGINX Plus Live Cache Purging:** Instant selective cache purge API without disk clearing. |
 | **05** | Oct 26–30 | 3 | **Traffic Shaping & Rate Limiting:** Leaky bucket rate limiting (`limit_req`), burst handling, two-stage delay, concurrency limits (`limit_conn`), bandwidth (`limit_rate`), slow-client timeouts, IP allowlists/denylists and tiers, real client addresses behind a load balancer. | Lumina API Gateway (`test_sprint05.sh`) | **A Live Denylist and Cluster-Wide Limits:** NGINX Plus key-value denylist changed through the API with no reload, and `zone_sync` sharing limits across a two-node cluster. |
@@ -168,11 +170,7 @@ S05: Oct 26-30 (3d - Rate Limiting)   [Nov 26-27: Thanksgiving Break]        [De
 | **07** | Nov 9–13 | 3 | **Security Hardening & Modern Auth:** Mutual TLS (mTLS), client certificate verification, subrequest authentication (`auth_request`), OAuth2 proxy integration. | Zero-Trust Perimeter Gateway with mTLS | **NGINX Plus Native JWT & OIDC:** In-engine cryptographic JWT signature validation & Keycloak OIDC (NIC Lab 3). |
 | **08** | Nov 16–20 | 3 | **Kubernetes Ingress Architecture:** Pods, Services, EndpointSlices and kube-proxy, F5 NGINX Ingress Controller (NIC) 5.8, migrating from the retired community Ingress-NGINX, `VirtualServer` / `VirtualServerRoute` / `Policy` CRDs, TLS Secrets and key storage, canaries, zero-downtime endpoint updates. | Copperline Transit's Edge (`test_sprint08.sh`) | **NIC with NGINX Plus:** Endpoint and weight changes without reloads, active health checks as a circuit breaker, slow start, queues, JWT rate-limit tiers, and 5.8's JWT claim authorization. |
 | **09** | Nov 23–25 | 3 | **Next-Gen K8s Gateway API:** Gateway API evolution, `GatewayClass`, `Gateway`, `HTTPRoute`, `GRPCRoute`, header-based routing, cross-namespace routing. | Gateway Fabric Multi-Route Service | **GenAI LLM Inference Extensions:** Prompt routing and model endpoint load balancing (NGF Lab 10). |
-| **10** | Nov 30–Dec 4 | 3 | **Hybrid & Advanced Enterprise Ingress:** Multi-cluster routing, gRPC microservice streaming, header transformations, ExternalDNS automation. | End-to-End gRPC & HTTP/2 Microservices Fabric | **BIG-IP CIS + GatewayLink:** External BIG-IP hardware driving traffic to internal Gateway Fabric (NGF Lab 13). |
-| **11** | Dec 7–11 | 3 | **Production Observability & Telemetry:** Custom structured JSON logging, distributed tracing (OpenTelemetry / W3C `traceparent`), Prometheus metrics exporter, plus `node_exporter` so host/kernel counters share the dashboard. | Full-Stack Observability Pipeline | **NGINX Plus Live Monitoring Dashboard & NGINX One Console:** Real-time HTTP/TCP stats console and JSON telemetry API for one instance, then fleet-level visibility and config management through NGINX One. |
-| **12** | Dec 14–18 | 3 | **High Availability & Fault Resilience:** Keepalived VRRP active/passive pairing, passive failover tuning, upstream keepalive pooling, graceful error masking. | Resilient Dual-Node Edge Cluster | **Active Application Health Checks:** Proactive periodic synthetic probing with custom string validation (Deck: Slide 54). |
-| **13** | Dec 21–23 | 3 | **Edge Security & Web App Firewalls:** OWASP Top 10 mitigation via NGINX, ModSecurity OSS engine integration, SQLi/XSS inspection, request body inspection limits. | Hardened Security Gateway with Signature Rules | **F5 App Protect WAF:** High-performance compiled WAF engine, DataGuard PII masking, custom attack signatures (NIC Labs 6, 7). |
-| **14** | Dec 28–31 | 3 | **Capstone Architecture & Production Deployment:** Production packaging (distroless containers, Helm charts), automated CI/CD config validation, disaster recovery. | Fully Packaged Cloud-Native Production Platform | **The Enterprise Review:** End-to-end architecture review presentation for technical peers and leadership. |
+| **10** | Dec 29–31 | 3 | **Run It in Production: Observe, Survive, Defend** (three standalone ~2-hour days): JSON logs and timing variables, OpenTelemetry traces, Prometheus with the exporter, VTS and `node_exporter`; keepalived VRRP pairs, upstream keepalive and the idle-close race, connect timeouts, error masking; ModSecurity v3 with the OWASP Core Rule Set, false positives, body limits, the WAF's cost. | No sprint lab: each day's activities are the lab | **One Plus extension per day:** the Plus API, `response_time_hist` and NGINX One Console; active health checks and `zone_sync` across an HA pair; F5 WAF for NGINX (DataGuard, support IDs, transparent mode). |
 
 ---
 
@@ -192,7 +190,7 @@ S05: Oct 26-30 (3d - Rate Limiting)   [Nov 26-27: Thanksgiving Break]        [De
   * **Day 1:** How `proxy_pass` builds the request: URI mapping, header rewriting, `proxy_set_header` inheritance.
   * **Day 2:** Upstream pools, balancing algorithms, keepalive pooling (on by default since nginx 1.29.7).
   * **Day 3:** Passive health checks, timeouts, retries & idempotency, WebSockets; Lumina lab completed.
-  * **Day 4 (Enterprise):** NGINX Plus upstream API (runtime add/drain/remove, `zone`, `slow_start`, `state` files). Active probes are deferred to Sprint 12.
+  * **Day 4 (Enterprise):** NGINX Plus upstream API (runtime add/drain/remove, `zone`, `slow_start`, `state` files). Active probes are deferred to Sprint 10 Day 2's extension.
 * **Lab:** Multi-tier load balancer proxying 3 mock backends with WebSocket streaming (`test_sprint02.sh`, 8 core assertions). Details: [`sprints/sprint-2/README.md`](sprints/sprint-2/README.md).
 
 ### Sprint 3: TLS Termination, HTTP/2, HTTP/3 & Edge Security (Week of Oct 12, 3 Days)
@@ -269,32 +267,17 @@ S05: Oct 26-30 (3d - Rate Limiting)   [Nov 26-27: Thanksgiving Break]        [De
 * **Enterprise Side Quest:** two parts. Part 1: NIC and NGF with NGINX Plus (this also covers Sprint 8's deferred side quest). Part 2: the Gateway API Inference Extension on NGF: an InferencePool behind an endpoint picker, prefix affinity, fail-open: [guide](sprints/sprint-9/day_03_enterprise.md), [Enterprise Quiz](quiz.html?sprint=9&day=3&pool=enterprise).
 * **Lab:** Copperline's Edge on Gateway Fabric (Sprint 8's requirements ported, plus a certificate kept in another namespace, a gRPC tracker and the fares team's own hostname), on a 3-node kind cluster, validated by `test_sprint09.sh` (12 assertions). Details: [`sprints/sprint-9/README.md`](sprints/sprint-9/README.md).
 
-### Sprint 10: Advanced Microservices & Enterprise Ingress (Nov 30–Dec 4, 3 Days)
-* **Focus:** High-throughput microservice communication and hybrid infrastructure connectivity.
-* **Key Topics:** End-to-end gRPC streaming through NGINX (`grpc_pass`), HTTP/2 upstream multiplexing, header rewriting at scale, and external DNS automation.
-* **Enterprise Side Quest:** F5 BIG-IP CIS + GatewayLink: combining external F5 BIG-IP hardware load balancers with internal NGINX Gateway Fabric for automated end-to-end traffic delivery.
+### Sprint 10: Run It in Production: Observe, Survive, Defend (Dec 29–31, 3 Days)
+* **Focus:** The final sprint. Three standalone days of about 2 hours each, on Kestrel Outfitters' edge, all in containers (no kind cluster), each with a "How NIC and NGF do this" section and an optional NGINX Plus extension. No sprint lab or test script.
+* **Daily Structure:**
+  * **Day 1 (Observe):** `stub_status` and the exporter, a JSON log whose timing variables explain a slow upload and a hidden retry, buffered logs, OpenTelemetry tracing with propagation and parent-based sampling, Grafana and `node_exporter` in the edge's network namespace, building the VTS module for per-server and cache counters. Quiz: [Day 1 Quiz](quiz.html?sprint=10&day=1).
+  * **Day 2 (Survive):** A keepalived pair and its failover gap, `track_script`, preemption vs `nopreempt` on a live download, the upstream keepalive pool and TIME_WAIT, the idle-close race that turns a backend's idle timeout into 502s, a black-holed server and `proxy_connect_timeout`, an error page with the right status and headers. Quiz: [Day 2 Quiz](quiz.html?sprint=10&day=2).
+  * **Day 3 (Defend):** ModSecurity v3 with the OWASP Core Rule Set: detection, blocking, two false positives fixed narrowly, paranoia levels, the partial-processing body bypass, NGINX's own 400/413 before the WAF, and the WAF's cost. Quiz: [Day 3 Quiz](quiz.html?sprint=10&day=3).
+* **Enterprise Extensions:** Day 1: the Plus API and dashboard, `response_time_hist`, NGINX One Console ([guide](sprints/sprint-10/day_01_enterprise.md), [quiz](quiz.html?sprint=10&day=1&pool=enterprise)). Day 2: active health checks with `match`, `sticky learn` shared with `zone_sync`, API drain ([guide](sprints/sprint-10/day_02_enterprise.md), [quiz](quiz.html?sprint=10&day=2&pool=enterprise)). Day 3: F5 WAF for NGINX v5 with DataGuard and transparent mode ([guide](sprints/sprint-10/day_03_enterprise.md), [quiz](quiz.html?sprint=10&day=3&pool=enterprise)).
+* **Details:** [`sprints/sprint-10/README.md`](sprints/sprint-10/README.md).
 
-### Sprint 11: Production Observability & Telemetry (Dec 7–11, 3 Days)
-* **Focus:** Deep visibility into network traffic, latencies, and distributed requests.
-* **Key Topics:** Custom JSON access logging with high-resolution timing (`$request_time`, `$upstream_connect_time`, `$upstream_response_time`), OpenTelemetry distributed tracing module, injecting W3C `traceparent` headers, and Prometheus metric exporters. Host and kernel metrics through `node_exporter` (accept queue overflows, TIME_WAIT, open file descriptors from Sprint 4 Day 3) on the same Grafana dashboard as the NGINX metrics.
-* **Enterprise Side Quest:** NGINX Plus Live Activity Monitoring and the NGINX One Console.
-  * **One instance:** the real-time graphical dashboard and live JSON metrics feed.
-  * **The fleet:** NGINX One Console connected through the NGINX Agent (`nginx-plus/agent` image plus a data plane key): instance inventory, config drift, CVE and certificate status, and pushing config centrally. The closest NGINX analog to BIG-IQ.
-
-### Sprint 12: High Availability & Fault Resilience (Dec 14–18, 3 Days)
-* **Focus:** Eliminating single points of failure and engineering self-healing systems.
-* **Key Topics:** Active/passive failover using Keepalived and Virtual Router Redundancy Protocol (VRRP), shared floating virtual IPs (VIP), tuning connection timeouts (`proxy_connect_timeout`), handling backend connection resets gracefully, and error masking.
-* **Enterprise Side Quest:** NGINX Plus active health checks: periodic out-of-band application probes with custom response body pattern matching.
-
-### Sprint 13: Edge Security & Web Application Firewalls (Dec 21–23, 3 Days - Christmas Week)
-* **Focus:** Layer 7 application protection, payload inspection, and vulnerability mitigation.
-* **Key Topics:** OWASP Top 10 threat modeling, ModSecurity OSS engine integration with Core Rule Set (CRS), request body inspection limits, and tuning false positives.
-* **Enterprise Side Quest:** F5 App Protect WAF: high-performance native compiled engine, DataGuard credit card/SSN masking, and precompiled policy deployment.
-
-### Sprint 14: Capstone Architecture & Production Packaging (Dec 28–31, 3 Days)
-* **Focus:** Consolidating all 13 sprints into a production-grade, shareable learning platform and deployment artifact.
-* **Key Topics:** Multi-stage Docker builds, distroless minimal container images, writing a complete Helm chart with production values, automated configuration validation in CI/CD, and disaster recovery procedures.
-* **Enterprise Side Quest:** The Executive Review: presenting the journey outcomes, architectural lessons, and ROI comparison between NGINX OSS and NGINX Plus to technical peers.
+### After the Journey
+The BIG-IP integrations with the Kubernetes controllers (F5 Container Ingress Services, IngressLink, GatewayLink) are planned as a separate companion write-up and lab.
 
 ---
 
@@ -312,7 +295,8 @@ To maintain rigor, advancement through the journey requires passing two objectiv
   │ 2. Automated Lab Verification                                    │
   │    Execute the sprint's `test_sprintXX.sh` script against your   │
   │    running configuration and achieve 100% green pass rate across │
-  │    all curl/network assertions.                                  │
+  │    all curl/network assertions. (Sprint 10 has no test script:   │
+  │    its days' activities are the lab.)                            │
   ├──────────────────────────────────────────────────────────────────┤
   │ 3. Engineering Journal                                           │
   │    Record key production gotchas, syntax rules, and architectural│
@@ -324,7 +308,7 @@ To maintain rigor, advancement through the journey requires passing two objectiv
 
 ## 6. Execution Environment & Lab Topology
 
-The entire 14-week journey is engineered to run seamlessly on a **single 4 vCPU / 8 GB RAM Ubuntu instance** (e.g., AWS `c5.large` or an F5 UDF virtual machine):
+The entire journey is engineered to run seamlessly on a **single 4 vCPU / 8 GB RAM Ubuntu instance** (e.g., AWS `c5.large` or an F5 UDF virtual machine):
 
 ```
 [ Engineer Workstation / Browser ]
@@ -335,15 +319,18 @@ The entire 14-week journey is engineered to run seamlessly on a **single 4 vCPU 
        │
        ├────► Port 8090 ──────► Quiz page (python3 -m http.server)
        │
-       └────► Ports 8098/8099 ─► Ephemeral `kind` Clusters (Kubernetes Lab Sandboxes, Sprint 8 on)
-              (8086/8087 Plus)   - Sprint 8: F5 NGINX Ingress Controller
-              Ports 8101–8104    - Sprint 9: Gateway Fabric (8101/8102) and NIC (8103/8104)
-              (8105–8108 Plus)
-                                 - Torn down and rebuilt with each sprint's ./lab.sh down / up
+       ├────► Ports 8098/8099 ─► Ephemeral `kind` Clusters (Kubernetes Lab Sandboxes, Sprints 8–9)
+       │      (8086/8087 Plus)   - Sprint 8: F5 NGINX Ingress Controller
+       │      Ports 8101–8104    - Sprint 9: Gateway Fabric (8101/8102) and NIC (8103/8104)
+       │      (8105–8108 Plus)   - Torn down and rebuilt with each sprint's ./lab.sh down / up
+       │
+       └────► Ports 8110–8119 ─► Sprint 10: one day's containers at a time (edge 8110, Grafana 8111,
+              (8115/8116 Plus)   Jaeger 8112, Prometheus 8113, shop control 8119)
 ```
 
 * **Memory Budget:**
   * Host OS & Docker Daemon: ~1.2 GB
   * Sprint lab containers (Sprints 4–6): well under 0.5 GB; Sprint 7 adds Keycloak, about 0.7 GB in all
-  * Ephemeral `kind` cluster (Sprints 8–10): three nodes, about 1.5 GB in Sprint 8 and 2.6 GB in Sprint 9 with both controllers (measured), a little more with the Plus controllers
+  * Ephemeral `kind` cluster (Sprints 8–9): three nodes, about 1.5 GB in Sprint 8 and 2.6 GB in Sprint 9 with both controllers (measured), a little more with the Plus controllers
+  * Sprint 10 containers: about 0.4 GB on Day 1 (Grafana is most of it), well under 0.2 GB on Days 2 and 3; the Day 3 WAF extension adds about 0.3 GB
   * **Free Headroom:** ~4.0 GB (plus recommended 4 GB swapfile for buffer safety).

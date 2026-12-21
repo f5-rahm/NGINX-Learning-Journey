@@ -201,7 +201,7 @@ Expected counts per 10-request tally (measured on the lab box over several runs)
 
 **Takeaways**
 * Passive health checks only learn about recovery when `fail_timeout` expires, even if the node is already healthy.
-* Day 3 tunes `max_fails` and `fail_timeout`. Active health checks, which probe nodes instead of waiting for a client to fail, are in Sprint 12.
+* Day 3 tunes `max_fails` and `fail_timeout`. Active health checks, which probe nodes instead of waiting for a client to fail, are in Sprint 10 (Day 2's Plus extension).
 
 ### Activity 3.6: Measuring Connection Reuse (6 min)
 The mock reports `conn_requests`: how many requests the TCP connection it arrived on has carried.
