@@ -498,7 +498,7 @@ cat work/restart.txt
 Without a readiness probe, each new pod joins the upstream before its app is listening. The first request to it is refused, NGINX counts the failure, and with `failTimeout: 30s` it benches that pod for 30 seconds. Old pods are leaving at the same time, so soon **every** pod in the upstream is benched and NGINX answers `502` ("no live upstreams") instantly. The fast `502`s are why the count is so high. Passive health makes a broken rollout worse, not better. The fix is the one from Sprint 8 Day 3: a readiness probe (no traffic until the app answers) and a `preStop` sleep (keep serving while NGINX is told the pod is leaving). The controller can't do this part.
 </details>
 
-If you see a handful of `000 curl-exit-16` even with a correct pod spec: that's curl reporting an HTTP/2 stream closed during an NGINX reload under heavy load. It happens with NIC too, and not with `--http1.1`. The sprint test sends its POSTs over HTTP/1.1 for that reason.
+If you see a handful of `000 curl-exit-16` even with a correct pod spec: that's curl reporting an HTTP/2 stream closed during an NGINX reload under heavy load. It happens with NIC too, and not with `--http1.1`. The sprint test sends its POSTs over HTTP/1.1 for that reason. A few `000 curl-exit-28` (no answer within `load`'s 10 seconds) are requests sent to an old pod whose network was already gone: no reset comes back, and the snippet sets the read timeout and the retry budget, not `proxy_connect_timeout` (60 s by default).
 
 ---
 

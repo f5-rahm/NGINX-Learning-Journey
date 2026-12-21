@@ -236,6 +236,8 @@ The user hadn't known NGF's config includes njs. What they flagged: the **templa
 ### Day 3 run (user's cluster, 2026-12-21)
 * **3.4:** `504 after 15 s` twice; the guide promised a fast `502` on the second request (see Policies and gaps above). Guide, hidden answer and quiz s9d3q04 corrected. The "remove five lines" step was also unclear (edit + reapply?): 3.4 and 3.5 now give the whole `day3-arrivals.yaml`.
 * **3.5:** as expected: `504 after 5.01 s` twice, a 3 s answer `200`.
+* **3.6:** as expected: `max_fails=1 fail_timeout=30s` on all three servers, 60/60 `200`, broken pod's `served` 28 → 29.
+* **3.7:** as expected: 3446 × `502`, 355 × `200`, 3 × `curl-exit-16`, 3 × `curl-exit-28`. The guide explained 16 but not 28 (POST to a vanished old pod; connect hangs, `proxy_connect_timeout` 60 s untouched by the snippet, curl's `-m 10` gives up first): sentence added.
 
 ### Day 3: For the recap (user's notes)
 * Key points the user flagged: (1) **attachment direction flips** (from 3.2): RateLimitPolicy is Sprint 5's `limit_req` with the same fields as NIC's `Policy` `rateLimit`; the difference is the reference. NIC's VirtualServer names the Policy (`policies:`), so the route owner opts in and the route's YAML shows it. NGF's policy points at the route (`targetRef`), so the route's YAML doesn't mention it; only the route's status does (`RateLimitPolicyAffected=True`).
