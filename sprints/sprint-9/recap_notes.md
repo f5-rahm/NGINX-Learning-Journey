@@ -230,3 +230,8 @@ The user hadn't known NGF's config includes njs. What they flagged: the **templa
 
 ### Day 2: Quiz
 * **9/10.** The one miss was a RequestRedirect question (ID not given; the bank's two are s9d2q08, `sectionName: http` vs `https`, and s9d2q10, the `Location` for `scheme: https` + `statusCode: 301`).
+
+## Day 3
+
+### Day 3: For the recap (user's notes)
+* Key points the user flagged: (1) **attachment direction flips** (from 3.2): RateLimitPolicy is Sprint 5's `limit_req` with the same fields as NIC's `Policy` `rateLimit`; the difference is the reference. NIC's VirtualServer names the Policy (`policies:`), so the route owner opts in and the route's YAML shows it. NGF's policy points at the route (`targetRef`), so the route's YAML doesn't mention it; only the route's status does (`RateLimitPolicyAffected=True`).
