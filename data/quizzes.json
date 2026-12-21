@@ -8888,12 +8888,12 @@
               "question": "ProxySettingsPolicy `read: 5s` on arrivals (3 pods), and a request that takes 9 s. What happens?",
               "options": {
                 "A": "`504` after 5 s",
-                "B": "`504` after about 15 s, then `502` immediately for the next request",
+                "B": "`504` after about 15 s: a 5 s read timeout on each of the 3 pods in turn",
                 "C": "`504` after 5 s, then `200` from another pod",
                 "D": "`200` after 9 s"
               },
               "answer": "B",
-              "explanation": "Activity 3.4: per-try timeout × 3 pods, then all benched."
+              "explanation": "Activity 3.4: proxy_read_timeout is per try, and timeouts are retried on the next pod by default: 3 × 5 s."
             },
             {
               "id": "s9d3q05",
