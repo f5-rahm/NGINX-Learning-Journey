@@ -1,4 +1,4 @@
-"""Tiny SVG toolkit for the Sprint 9 Day 2 infographics: font metrics from TTF, wrapping, cards."""
+"""Tiny SVG toolkit for the Sprint 9 infographics: font metrics from TTF, wrapping, cards."""
 import struct, html, os
 
 FONTDIR = os.environ.get('FONTDIR', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fonts'))

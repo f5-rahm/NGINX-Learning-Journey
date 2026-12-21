@@ -247,3 +247,4 @@ The user hadn't known NGF's config includes njs. What they flagged: the **templa
 ### Day 3: Quiz and sprint lab
 * **Quiz 8/10** (passed; IDs of the misses not given).
 * **Sprint lab:** 4/12 on the first run, 12/12 on the second.
+* Recap `day03_recap.md` (one post + Sprint 9 wrap) and infographic `who-holds-the-pen.svg/.png` (the ladder: 7 rungs from standard Gateway API to the pod spec, NIC + BIG-IP bands). Generator `infographics/gen_s9d3.py`; `render.sh` draws all three.
